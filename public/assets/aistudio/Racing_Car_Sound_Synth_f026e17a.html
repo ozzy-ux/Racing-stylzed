@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Racing Car Sound Synth</title>
+<meta name="claude:search" content="A racing game car sound synthesizer built with the Web Audio API. Hold the gas to rev through gears and trigger turbo, skid, horn and crash sounds. Styled as a simple dashboard.">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#e9edf1;--fg:#17212b;--card:#fff;--hot:#d62f20}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#151c24;--fg:#eef2f6;--card:#232e3a;--hot:#ff6a4d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#151c24;--fg:#eef2f6;--card:#232e3a;--hot:#ff6a4d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+main{max-width:420px;margin:auto;padding:20px;text-align:center}
+#spd{font:italic 800 80px system-ui;line-height:1}
+#bar{height:18px;background:var(--card);margin:12px 0;transform:skewX(-20deg)}
+#fill{height:100%;width:0;background:var(--hot)}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+button,select{font:700 18px system-ui;padding:18px;border:0;border-radius:8px;background:var(--card);color:var(--fg);touch-action:none}
+#gas{background:var(--hot);color:var(--bg);padding:40px}
+select{width:100%;padding:12px}
+</style>
+</head>
+<body>
+<main>
+<div id="spd">0</div><div>km/h, gear <b id="gear">1</b></div>
+<div id="bar"><div id="fill"></div></div>
+<select id="car" aria-label="Car type"><option value="0">Sports car</option><option value="1">Muscle V8</option><option value="2">Formula racer</option></select>
+<div class="g"><button id="brake">Brake</button><button id="gas">Gas</button><button id="skid">Skid</button><button id="horn">Horn</button><button id="nitro">Nitro</button><button id="crash">Crash</button></div>
+<p>Hold the buttons. Keyboard: ↑ ↓, S, H, N, C.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const CARS=[{base:45,range:170,cut:2500,types:['sawtooth','square','sawtooth']},{base:28,range:95,cut:1100,types:['sawtooth','sawtooth','square']},{base:90,range:420,cut:5500,types:['sawtooth','sawtooth','triangle']}];
+const RATIOS=[1,.5,2.01];
+let ac,out,noise,oscs,filt,eng,skidG,windG,hornG,nitroG;
+let car=CARS[0],rpm=.1,speed=0,gear=1,held={};
+
+function gain(v,dest){const g=ac.createGain();g.gain.value=v;g.connect(dest);return g}
+function osc(type,f,dest){const o=ac.createOscillator();o.type=type;o.frequency.value=f;o.connect(dest);o.start();return o}
+function noiseLoop(type,f,q,dest){const s=ac.createBufferSource(),b=ac.createBiquadFilter();s.buffer=noise;s.loop=true;b.type=type;b.frequency.value=f;b.Q.value=q;s.connect(b);b.connect(dest);s.start();return s}
+
+function init(){
+  if(ac){ac.resume();return}
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ac.createDynamicsCompressor();comp.connect(ac.destination);
+  out=gain(.6,comp);
+  noise=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);
+  const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  eng=gain(.2,out);
+  filt=ac.createBiquadFilter();filt.type='lowpass';filt.Q.value=3;filt.connect(eng);
+  const shaper=ac.createWaveShaper();
+  shaper.curve=Float32Array.from({length:257},(_,i)=>Math.tanh((i/128-1)*3));
+  shaper.connect(filt);
+  const pre=gain(.5,shaper);
+  oscs=RATIOS.map((r,i)=>osc(car.types[i],car.base*r,gain(i==2?.25:.6,pre)));
+  skidG=gain(0,out);noiseLoop('bandpass',1800,9,skidG);
+  windG=gain(0,out);noiseLoop('lowpass',600,.5,windG);
+  nitroG=gain(0,out);noiseLoop('highpass',2500,1,nitroG);
+  hornG=gain(0,out);osc('square',370,hornG);osc('square',466,hornG);
+}
+function crash(){
+  const t=ac.currentTime,g=gain(1.5,out);
+  g.gain.exponentialRampToValueAtTime(.001,t+1);
+  noiseLoop('lowpass',900,1,g).stop(t+1);
+  const o=osc('sine',120,g);o.frequency.exponentialRampToValueAtTime(30,t+.5);o.stop(t+1);
+  speed=0;rpm=.1;gear=1;
+}
+function blowoff(){
+  const t=ac.currentTime,g=gain(.35,out);
+  g.gain.exponentialRampToValueAtTime(.001,t+.35);
+  noiseLoop('bandpass',3500,1,g).stop(t+.35);
+}
+function press(k,on){
+  if(on)init();
+  if(!ac||!!held[k]==on)return;
+  held[k]=on;
+  if(k=='crash'&&on)crash();
+  if(k=='gas'&&!on&&rpm>.5)blowoff();
+}
+['gas','brake','skid','horn','nitro','crash'].forEach(k=>{
+  const b=$(k);
+  b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);press(k,true)};
+  b.onpointerup=b.onpointercancel=()=>press(k,false);
+  b.oncontextmenu=e=>e.preventDefault();
+});
+const KEYS={ArrowUp:'gas',ArrowDown:'brake',s:'skid',h:'horn',n:'nitro',c:'crash'};
+onkeydown=onkeyup=e=>{const k=KEYS[e.key];if(k){e.preventDefault();press(k,e.type=='keydown')}};
+onblur=()=>held={};
+$('car').onchange=e=>{car=CARS[e.target.value];if(oscs)oscs.forEach((o,i)=>o.type=car.types[i])};
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  const boost=held.nitro?2:1;
+  if(held.gas||held.nitro)rpm+=dt*boost*.7/(1+gear*.35);
+  else rpm-=dt*.35;
+  if(held.brake)rpm-=dt*.9;
+  if(rpm>.95&&gear<6&&(held.gas||held.nitro)){gear++;rpm=.55;blowoff()}
+  if(rpm<.3&&gear>1){gear--;rpm=.7}
+  rpm=Math.max(.1,Math.min(rpm,1));
+  speed=(gear-1)*45+Math.max(0,rpm-.1)*65;
+  if(ac){
+    const t=ac.currentTime,set=(p,v)=>p.setTargetAtTime(v,t,.03);
+    const f=car.base+car.range*rpm;
+    oscs.forEach((o,i)=>set(o.frequency,f*RATIOS[i]));
+    set(filt.frequency,300+car.cut*rpm*(held.gas?1:.5));
+    set(eng.gain,held.gas||held.nitro?.3:.16);
+    set(windG.gain,speed/900);
+    set(skidG.gain,held.skid||(held.brake&&speed>60)?.5:0);
+    set(hornG.gain,held.horn?.12:0);
+    set(nitroG.gain,held.nitro?.18:0);
+  }
+  $('spd').textContent=Math.round(speed);
+  $('gear').textContent=gear;
+  $('fill').style.width=rpm*100+'%';
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
