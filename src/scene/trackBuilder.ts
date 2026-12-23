@@ -181,7 +181,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   const CROSS_SEGS = 8;
   const frames = sampleTrackArray(SEGMENTS);
   const uvTileLength = 26;
-  const totalV = meta.totalLengthMeters / uvTileLength;
+  // Round to an exact integer repeat count so the closed loop wraps with zero seam at t = 0
+  const totalV = Math.max(1, Math.round(meta.totalLengthMeters / uvTileLength));
+  const deckTotalV = Math.max(1, Math.round(meta.totalLengthMeters / 16));
 
   const isGapSeg = (i: number): boolean => {
     const tMid = (i + 0.5) / SEGMENTS;
@@ -268,7 +270,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
       pA.copy(a);
       pB.copy(b);
       sidePos.push(pA.x, pA.y, pA.z, pB.x, pB.y, pB.z);
-      const v = (i / SEGMENTS) * (meta.totalLengthMeters / 16);
+      const v = (i / SEGMENTS) * deckTotalV;
       sideUV.push(0, v, uScale, v);
       if (i < SEGMENTS && !isGapSeg(i)) {
         const i0 = startVert + i * 2;
@@ -452,16 +454,17 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   };
 
   for (const side of [-1, 1]) {
+    // Shift energy rail outward so inner edge clears the road deck (eliminates edge z-fighting shimmer)
     addColoredQuadStrip(railPosArr, railColArr, railIdxArr, (f) => {
-      const cx = side * (f.width * 0.5 + 0.08);
+      const cx = side * (f.width * 0.5 + 0.16);
       return [makePt(f, cx - railHalf, railYTop), makePt(f, cx + railHalf, railYTop)];
     }, railColorFn, false, undefined, railUvArr);
     addColoredQuadStrip(railPosArr, railColArr, railIdxArr, (f) => {
-      const cx = side * (f.width * 0.5 + 0.08);
+      const cx = side * (f.width * 0.5 + 0.16);
       return [makePt(f, cx - railHalf, railYTop), makePt(f, cx - railHalf, railYBot)];
     }, railColorFn, true, undefined, railUvArr);
     addColoredQuadStrip(railPosArr, railColArr, railIdxArr, (f) => {
-      const cx = side * (f.width * 0.5 + 0.08);
+      const cx = side * (f.width * 0.5 + 0.16);
       return [makePt(f, cx + railHalf, railYBot), makePt(f, cx + railHalf, railYTop)];
     }, railColorFn, true, undefined, railUvArr);
   }
@@ -586,9 +589,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
       const u = c / dSegW;
       const ox = (u - 0.5) * f.width;
       decalPos.push(
-        f.position.x + f.binormal.x * ox + f.normal.x * 0.08,
-        f.position.y + f.binormal.y * ox + f.normal.y * 0.08,
-        f.position.z + f.binormal.z * ox + f.normal.z * 0.08
+        f.position.x + f.binormal.x * ox + f.normal.x * 0.025,
+        f.position.y + f.binormal.y * ox + f.normal.y * 0.025,
+        f.position.z + f.binormal.z * ox + f.normal.z * 0.025
       );
       decalUV.push(u, v);
     }
@@ -635,7 +638,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
     });
     shaftRaw.dispose();
     applyVertexGradient(shaft, 0x856a5c, 0xd8c3a3, 0xf7e8d0, { seed: 102, directionalWarmth: 0.1 });
-    pushStyled(solidGeoms, shaft, lm, outlineGeoms, 0.24);
+    pushStyled(solidGeoms, shaft, lm, outlineGeoms, 0.18);
 
     // Crooked terracotta timber belt collar
     const collarRaw = new THREE.CylinderGeometry(5.2, 4.9, 1.8, 7, 1);
@@ -662,7 +665,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
       spire,
       new THREE.Matrix4().copy(lm).multiply(new THREE.Matrix4().makeTranslation(2.2, 28.5, -1.0)),
       outlineGeoms,
-      0.26
+      0.18
     );
 
     // Glowing solar crystal finial & underside anchor shard
@@ -696,7 +699,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
     });
     shaftRaw.dispose();
     applyVertexGradient(shaft, 0x806658, 0xd4bea0, 0xf2e3cc, { seed: 202, directionalWarmth: 0.1 });
-    pushStyled(solidGeoms, shaft, rm, outlineGeoms, 0.24);
+    pushStyled(solidGeoms, shaft, rm, outlineGeoms, 0.18);
 
     // Crooked outward buttress fin
     const butRaw = new THREE.BoxGeometry(3.8, 12, 2.8, 1, 2, 1);
@@ -716,7 +719,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
       dome,
       new THREE.Matrix4().copy(rm).multiply(new THREE.Matrix4().makeTranslation(-1.5, 25.5, 0)),
       outlineGeoms,
-      0.26
+      0.18
     );
 
     const under = buildStylizedCrystalSpireGeom(2.2, 8.5, 5, CRYSTAL_SHARD_PALETTES[0], 208, 0, 0);
@@ -751,24 +754,24 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   const keyCrys = buildStylizedCrystalSpireGeom(2.5, 11.2, 6, CRYSTAL_SHARD_PALETTES[4], 222, 0.08, -0.06);
   pushStyled(glowGeoms, keyCrys, new THREE.Matrix4().copy(startMat4).multiply(new THREE.Matrix4().makeTranslation(-0.6, 19.8, 0.5)), outlineGeoms, 0.2);
 
-  // Colorful triangular bunting pennants fluttering cleanly beneath the front face of the bridge beam
+  // Colorful triangular bunting pennants hanging cleanly in front of the arched beam (no banner clipping)
   const flagPalette = [0xf43f5e, 0xfbbf24, 0x22d3ee, 0x34d399, 0xa855f7];
   for (let i = 0; i < 9; i++) {
     const u = 0.14 + (i / 8) * 0.72;
     const p = beamCurve.getPoint(u);
-    const flagRaw = new THREE.ConeGeometry(1.1, 2.6, 3, 1);
+    const flagRaw = new THREE.ConeGeometry(1.05, 2.4, 3, 1);
     flagRaw.rotateX(Math.PI);
     flagRaw.rotateZ((i % 2 === 0 ? 1 : -1) * 0.14);
     applySolidVertexColor(flagRaw, flagPalette[i % flagPalette.length], 0.03, 230 + i);
     pushStyled(
       solidGeoms,
       flagRaw,
-      new THREE.Matrix4().copy(startMat4).multiply(new THREE.Matrix4().makeTranslation(p.x, p.y - 2.35, 3.7))
+      new THREE.Matrix4().copy(startMat4).multiply(new THREE.Matrix4().makeTranslation(p.x, p.y - 1.95, 4.25))
     );
   }
 
-  // Checkered banner spanning snugly underneath the bowed bridge beam
-  const bannerGeom = new THREE.PlaneGeometry(startFrame.width + 2.5, 4.2);
+  // Checkered banner raised cleanly into the arched bridge beam underside (zero air gap!)
+  const bannerGeom = new THREE.PlaneGeometry(startFrame.width + 2.5, 4.8);
   geometries.push(bannerGeom);
   const bannerMat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
@@ -781,9 +784,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   materials.push(bannerMat);
   const archBannerGroup = new THREE.Group();
   const bannerFront = new THREE.Mesh(bannerGeom, bannerMat);
-  bannerFront.position.set(0, 14.9, 3.3);
+  bannerFront.position.set(0, 15.9, 2.6);
   const bannerBack = new THREE.Mesh(bannerGeom, bannerMat);
-  bannerBack.position.set(0, 14.9, -2.2);
+  bannerBack.position.set(0, 15.9, -1.6);
   archBannerGroup.add(bannerFront, bannerBack);
   archBannerGroup.applyMatrix4(startMat4);
   archBannerGroup.name = 'StartFinishBanner';
@@ -802,7 +805,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
     const base = warpWonkyGeometry(baseRaw, { seed: 300 + side, jitter: 0.55, slantY: 0.08 * side, pinBottom: false });
     baseRaw.dispose();
     applyVertexGradient(base, 0x6b5648, 0xbfa382, 0xe8d5b8, { seed: 301 + side });
-    pushStyled(solidGeoms, base, sm4, outlineGeoms, 0.34);
+    pushStyled(solidGeoms, base, sm4, outlineGeoms, 0.22);
 
     const keelRaw = new THREE.ConeGeometry(7.2, 14, 6, 2);
     keelRaw.rotateX(Math.PI);
@@ -867,7 +870,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
       roof,
       new THREE.Matrix4().copy(sm4).multiply(new THREE.Matrix4().makeTranslation(side * 0.4, 13.4, 0)).multiply(new THREE.Matrix4().makeRotationZ(side * 0.24)),
       outlineGeoms,
-      0.24
+      0.18
     );
 
     // Glowing hanging brazier orbs under awning front edge
@@ -910,7 +913,7 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   // --- 6e. Skybridge Gap Jump Launch & Landing Stylized Beacons ---
   const jumpTakeoffF = sampleTrackAt(TRACK_GAP_JUMP.gapStartT);
   const jumpLandF = sampleTrackAt(TRACK_GAP_JUMP.gapEndT);
-  const launchStripGeom = new THREE.BoxGeometry(jumpTakeoffF.width - 1.2, 0.45, 2.2);
+  const launchStripGeom = new THREE.BoxGeometry(jumpTakeoffF.width - 0.8, 0.32, 2.0);
   const beaconCapGeom = new THREE.OctahedronGeometry(1.45, 0);
   beaconCapGeom.scale(1.0, 1.35, 1.0);
   geometries.push(launchStripGeom, beaconCapGeom);
@@ -921,9 +924,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
 
   const takeoffBar = new THREE.Mesh(launchStripGeom, launchMat);
   takeoffBar.position.set(
-    jumpTakeoffF.position.x + jumpTakeoffF.normal.x * (TRACK_GAP_JUMP.rampHeightMeters + 0.08),
-    jumpTakeoffF.position.y + jumpTakeoffF.normal.y * (TRACK_GAP_JUMP.rampHeightMeters + 0.08),
-    jumpTakeoffF.position.z + jumpTakeoffF.normal.z * (TRACK_GAP_JUMP.rampHeightMeters + 0.08)
+    jumpTakeoffF.position.x + jumpTakeoffF.normal.x * (TRACK_GAP_JUMP.rampHeightMeters - 0.04),
+    jumpTakeoffF.position.y + jumpTakeoffF.normal.y * (TRACK_GAP_JUMP.rampHeightMeters - 0.04),
+    jumpTakeoffF.position.z + jumpTakeoffF.normal.z * (TRACK_GAP_JUMP.rampHeightMeters - 0.04)
   );
   takeoffBar.quaternion.setFromRotationMatrix(frameToMatrix(jumpTakeoffF));
   group.add(takeoffBar);
@@ -934,27 +937,28 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   ]) {
     const q = new THREE.Quaternion().setFromRotationMatrix(frameToMatrix(jp.f));
     for (const side of [-1, 1]) {
-      const lat = side * (jp.f.width * 0.5 + 1.0);
+      // Plant beacon pillars solidly inside the outer deck shoulder (never floating off the edge)
+      const lat = side * (jp.f.width * 0.5 - 0.35);
       const pillarRaw = new THREE.CylinderGeometry(0.95, 0.55, 8.2, 5, 2);
       const pillar = warpWonkyGeometry(pillarRaw, { seed: 400 + side * 7, leanX: side * 0.14, jitter: 0.14 });
       pillarRaw.dispose();
       applyVertexGradient(pillar, 0x4c3a32, 0x806352, 0xb89a7d, { seed: 401 });
       const pm = new THREE.Matrix4().compose(
         new THREE.Vector3(
-          jp.f.position.x + jp.f.binormal.x * lat + jp.f.normal.x * (jp.yLift + 3.6),
-          jp.f.position.y + jp.f.binormal.y * lat + jp.f.normal.y * (jp.yLift + 3.6),
-          jp.f.position.z + jp.f.binormal.z * lat + jp.f.normal.z * (jp.yLift + 3.6)
+          jp.f.position.x + jp.f.binormal.x * lat + jp.f.normal.x * (jp.yLift + 3.4),
+          jp.f.position.y + jp.f.binormal.y * lat + jp.f.normal.y * (jp.yLift + 3.4),
+          jp.f.position.z + jp.f.binormal.z * lat + jp.f.normal.z * (jp.yLift + 3.4)
         ),
         q,
         new THREE.Vector3(1, 1, 1)
       );
-      pushStyled(solidGeoms, pillar, pm, outlineGeoms, 0.22);
+      pushStyled(solidGeoms, pillar, pm, outlineGeoms, 0.18);
 
       const capAnchor = new THREE.Group();
       capAnchor.position.set(
-        jp.f.position.x + jp.f.binormal.x * lat + jp.f.normal.x * (jp.yLift + 8.9),
-        jp.f.position.y + jp.f.binormal.y * lat + jp.f.normal.y * (jp.yLift + 8.9),
-        jp.f.position.z + jp.f.binormal.z * lat + jp.f.normal.z * (jp.yLift + 8.9)
+        jp.f.position.x + jp.f.binormal.x * lat + jp.f.normal.x * (jp.yLift + 8.6),
+        jp.f.position.y + jp.f.binormal.y * lat + jp.f.normal.y * (jp.yLift + 8.6),
+        jp.f.position.z + jp.f.binormal.z * lat + jp.f.normal.z * (jp.yLift + 8.6)
       );
       capAnchor.quaternion.copy(q);
       const cap = new THREE.Mesh(beaconCapGeom, jp.mat);
@@ -989,9 +993,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
       const u = c / 2;
       const ox = (u - 0.5) * hwRamp * 2;
       rcPos.push(
-        f.position.x + f.binormal.x * ox + f.normal.x * (rampY + 0.14),
-        f.position.y + f.binormal.y * ox + f.normal.y * (rampY + 0.14),
-        f.position.z + f.binormal.z * ox + f.normal.z * (rampY + 0.14)
+        f.position.x + f.binormal.x * ox + f.normal.x * (rampY + 0.04),
+        f.position.y + f.binormal.y * ox + f.normal.y * (rampY + 0.04),
+        f.position.z + f.binormal.z * ox + f.normal.z * (rampY + 0.04)
       );
       rcUV.push(u, v);
     }
@@ -1343,9 +1347,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
         const u = c / pSegW;
         const ox = pad.lateralCenter + (u - 0.5) * pad.widthMeters;
         padPos.push(
-          f.position.x + f.binormal.x * ox + f.normal.x * 0.11,
-          f.position.y + f.binormal.y * ox + f.normal.y * 0.11,
-          f.position.z + f.binormal.z * ox + f.normal.z * 0.11
+          f.position.x + f.binormal.x * ox + f.normal.x * 0.032,
+          f.position.y + f.binormal.y * ox + f.normal.y * 0.032,
+          f.position.z + f.binormal.z * ox + f.normal.z * 0.032
         );
         padUV.push(u, v);
       }
@@ -1422,6 +1426,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   const rfUp = new THREE.Vector3(0, 1, 0);
   const rfLeafTint = new THREE.Color();
   const rfPalette = [0x308c4c, 0x49b85c, 0x2a7846, 0x6cd162];
+  const rfFrameMat = new THREE.Matrix4();
+  const rfFrameQuat = new THREE.Quaternion();
+  const rfSpinQuat = new THREE.Quaternion();
   let fi = 0;
 
   for (let i = 0; i < SEGMENTS; i += rfStride) {
@@ -1429,16 +1436,20 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
     if (isInTrackGap(f.t)) continue;
     const rampY = getTrackRampOffsetAt(f.t);
     const localHalfW = f.width * 0.5;
+    // Align ferns to the actual banked track surface so they never float on tilted turns
+    frameToMatrix(f, rfFrameMat);
+    rfFrameQuat.setFromRotationMatrix(rfFrameMat);
     for (const side of [-1, 1]) {
       const hHash = Math.abs(Math.sin(i * 12.9898 + side * 78.233) * 43758.5453) % 1;
-      const fx = localHalfW + 1.15;
+      const fx = localHalfW - 0.15;
       rfPos.set(
-        f.position.x + f.binormal.x * (side * fx) + f.normal.x * (rampY - 0.15),
-        f.position.y + f.binormal.y * (side * fx) + f.normal.y * (rampY - 0.15),
-        f.position.z + f.binormal.z * (side * fx) + f.normal.z * (rampY - 0.15)
+        f.position.x + f.binormal.x * (side * fx) + f.normal.x * (rampY - 0.12),
+        f.position.y + f.binormal.y * (side * fx) + f.normal.y * (rampY - 0.12),
+        f.position.z + f.binormal.z * (side * fx) + f.normal.z * (rampY - 0.12)
       );
-      rfQuat.setFromAxisAngle(rfUp, hHash * Math.PI * 2);
-      rfScale.set(0.85 + hHash * 0.9, 0.72 + hHash * 0.85, 0.85 + hHash * 0.9);
+      rfSpinQuat.setFromAxisAngle(rfUp, hHash * Math.PI * 2);
+      rfQuat.copy(rfFrameQuat).multiply(rfSpinQuat);
+      rfScale.set(0.75 + hHash * 0.72, 0.65 + hHash * 0.65, 0.75 + hHash * 0.72);
       rfMat4.compose(rfPos, rfQuat, rfScale);
       fernsMesh.setMatrixAt(fi, rfMat4);
       rfLeafTint.setHex(rfPalette[(i * 3 + (side > 0 ? 2 : 0)) % rfPalette.length]);

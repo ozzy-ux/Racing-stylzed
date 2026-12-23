@@ -307,17 +307,6 @@ export function createCarRig(paintId = 'crimson'): CarRig {
       envMapIntensity: 1.35,
     })
   );
-  const glassSheenMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xcbe6ff,
-      transparent: true,
-      opacity: 0.22,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    })
-  );
   const trimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: def.trimColor ?? 0x1e2532,
@@ -567,32 +556,6 @@ export function createCarRig(paintId = 'crimson'): CarRig {
   applyTumblehome(cabinGlassGeo, 6.55, 11.85, 0.80, 1.0);
   addOutlinedMesh(cabinGlassGeo, glassMat, bodyRig, 0.18);
 
-  // Subtle painted diagonal sky-reflection highlight strips on front windshield & rear glass
-  const frontSheenA = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.1, 5.1)), glassSheenMat);
-  frontSheenA.position.set(-2.2, 9.4, 3.68);
-  frontSheenA.rotation.set(-0.67, 0, -0.22);
-  bodyRig.add(frontSheenA);
-
-  const frontSheenB = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.85, 5.0)), glassSheenMat);
-  frontSheenB.position.set(-0.25, 9.4, 3.68);
-  frontSheenB.rotation.set(-0.67, 0, -0.22);
-  bodyRig.add(frontSheenB);
-
-  const rearSheenA = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.9, 5.0)), glassSheenMat);
-  rearSheenA.position.set(1.9, 9.3, -6.55);
-  rearSheenA.rotation.set(0.68, Math.PI, 0.2);
-  bodyRig.add(rearSheenA);
-
-  // Side window subtle horizon highlight bands aligned flush with sloped tumblehome
-  [-1, 1].forEach((side) => {
-    const sSheen = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.6, 0.68)), glassSheenMat);
-    sSheen.position.set(side * 6.08, 9.75, -0.95);
-    sSheen.rotation.order = 'ZYX';
-    sSheen.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-    sSheen.rotation.z = side * 0.246;
-    bodyRig.add(sSheen);
-  });
-
   // Solid body-colored roof panel overhanging the glass cleanly
   const roofShape = new THREE.Shape();
   roofShape.moveTo(-4.45, 11.45);
@@ -634,18 +597,18 @@ export function createCarRig(paintId = 'crimson'): CarRig {
     addPillar([side * 6.5, 6.95, -7.75], [side * 5.2, 11.76, -4.05], 1.1, 1.55, paintMat);
   });
 
-  // --- 5. Continuous Center Racing Stripe (Hood -> Roof -> Rear Deck) ---
-  const hoodStripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.22, 6.2)), stripeMat);
-  hoodStripe.position.set(0, 6.94, 8.2);
+  // --- 5. Flush Center Racing Stripe (Hood -> Roof -> Rear Deck) ---
+  const hoodStripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.14, 6.0)), stripeMat);
+  hoodStripe.position.set(0, 6.89, 8.2);
   hoodStripe.rotation.x = 0.205;
   bodyRig.add(hoodStripe);
 
-  const roofStripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.22, 5.7)), stripeMat);
-  roofStripe.position.set(0, 12.48, -1.45);
+  const roofStripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.14, 5.5)), stripeMat);
+  roofStripe.position.set(0, 12.42, -1.45);
   bodyRig.add(roofStripe);
 
-  const rearStripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.22, 3.6)), stripeMat);
-  rearStripe.position.set(0, 7.62, -9.45);
+  const rearStripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.14, 3.45)), stripeMat);
+  rearStripe.position.set(0, 7.56, -9.45);
   rearStripe.rotation.x = -0.065;
   bodyRig.add(rearStripe);
 
@@ -692,8 +655,9 @@ export function createCarRig(paintId = 'crimson'): CarRig {
     mirrorCap.rotation.y = side * -0.18;
     bodyRig.add(mirrorCap);
 
-    const mirrorGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.3, 0.62, 0.18)), chromeMat);
-    mirrorGlass.position.set(side * 8.12, 7.62, 2.92);
+    // Offset mirror glass cleanly behind the cap rear face so it never z-fights up close
+    const mirrorGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.28, 0.6, 0.2)), chromeMat);
+    mirrorGlass.position.set(side * 8.13, 7.62, 2.86);
     mirrorGlass.rotation.y = side * -0.18;
     bodyRig.add(mirrorGlass);
   });
@@ -703,44 +667,44 @@ export function createCarRig(paintId = 'crimson'): CarRig {
   const grilleHousing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.6, 1.45, 0.7)), wellMat);
   grilleHousing.position.set(0, 3.65, 12.65);
   bodyRig.add(grilleHousing);
-  const grilleBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.8, 0.24, 0.85)), chromeMat);
-  grilleBar.position.set(0, 3.92, 12.68);
+  const grilleBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.8, 0.24, 0.56)), chromeMat);
+  grilleBar.position.set(0, 3.92, 12.88);
   bodyRig.add(grilleBar);
 
-  // Twin sculpted LED headlights
+  // Twin sculpted LED headlights with crisp forward relief
   [-5.7, 5.7].forEach((lx) => {
     const bezel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 1.25, 0.75)), trimMat);
     bezel.position.set(lx, 4.95, 12.48);
     bezel.rotation.y = lx > 0 ? 0.12 : -0.12;
     bodyRig.add(bezel);
 
-    const lens = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.85, 0.78, 0.82)), headlightMat);
-    lens.position.set(lx, 4.95, 12.56);
+    const lens = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.85, 0.78, 0.52)), headlightMat);
+    lens.position.set(lx, 4.95, 12.76);
     lens.rotation.y = lx > 0 ? 0.12 : -0.12;
     bodyRig.add(lens);
   });
 
-  // Rear full-width sporty taillight frame + glowing dual LED pods + center lightbar
+  // Rear full-width sporty taillight frame + glowing dual LED pods + center lightbar (clean Z separation)
   const tailHousing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14.8, 1.55, 0.65)), trimMat);
   tailHousing.position.set(0, 5.25, -12.38);
   bodyRig.add(tailHousing);
 
-  const tailBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(13.6, 0.36, 0.72)), taillightMat);
-  tailBar.position.set(0, 5.25, -12.44);
+  const tailBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(13.6, 0.36, 0.36)), taillightMat);
+  tailBar.position.set(0, 5.25, -12.69);
   bodyRig.add(tailBar);
 
   [-5.4, 5.4].forEach((lx) => {
-    const pod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.0, 0.96, 0.74)), taillightMat);
-    pod.position.set(lx, 5.25, -12.46);
+    const pod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.0, 0.96, 0.38)), taillightMat);
+    pod.position.set(lx, 5.25, -12.76);
     bodyRig.add(pod);
   });
 
-  // Clean stylized rear license plate badge
+  // Clean stylized rear license plate badge with positive depth separation
   const plateFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 1.35, 0.45)), trimMat);
   plateFrame.position.set(0, 3.85, -12.48);
   bodyRig.add(plateFrame);
-  const plate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.98, 0.52)), plateMat);
-  plate.position.set(0, 3.85, -12.52);
+  const plate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.98, 0.34)), plateMat);
+  plate.position.set(0, 3.85, -12.71);
   bodyRig.add(plate);
 
   // Twin chrome exhaust pipes with boost/drift-reactive inner glow rings

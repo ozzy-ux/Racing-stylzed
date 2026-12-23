@@ -317,24 +317,38 @@ export function createSmoothOutlineGeometry(
   const pos = g.getAttribute('position') as THREE.BufferAttribute;
   const nrm = g.getAttribute('normal') as THREE.BufferAttribute;
 
-  // Weld averaged normals per spatial position so flat-shaded sharp edges never split!
+  // Weld averaged unit normals per spatial position (robust tolerance prevents corner splitting on warped meshes)
   const avgMap = new Map<string, [number, number, number]>();
+  const keyAt = (i: number) =>
+    `${Math.round(pos.getX(i) * 50)}_${Math.round(pos.getY(i) * 50)}_${Math.round(pos.getZ(i) * 50)}`;
+
+  const keys = new Array<string>(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    const key = `${Math.round(pos.getX(i) * 200)}_${Math.round(pos.getY(i) * 200)}_${Math.round(pos.getZ(i) * 200)}`;
+    const key = keyAt(i);
+    keys[i] = key;
+    const nx = nrm.getX(i);
+    const ny = nrm.getY(i);
+    const nz = nrm.getZ(i);
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen < 1e-5) continue;
+    const ux = nx / nLen;
+    const uy = ny / nLen;
+    const uz = nz / nLen;
     const acc = avgMap.get(key);
     if (acc) {
-      acc[0] += nrm.getX(i);
-      acc[1] += nrm.getY(i);
-      acc[2] += nrm.getZ(i);
+      acc[0] += ux;
+      acc[1] += uy;
+      acc[2] += uz;
     } else {
-      avgMap.set(key, [nrm.getX(i), nrm.getY(i), nrm.getZ(i)]);
+      avgMap.set(key, [ux, uy, uz]);
     }
   }
 
   for (let i = 0; i < pos.count; i++) {
-    const key = `${Math.round(pos.getX(i) * 200)}_${Math.round(pos.getY(i) * 200)}_${Math.round(pos.getZ(i) * 200)}`;
-    const acc = avgMap.get(key)!;
-    const len = Math.hypot(acc[0], acc[1], acc[2]) || 1;
+    const acc = avgMap.get(keys[i]);
+    if (!acc) continue;
+    const len = Math.hypot(acc[0], acc[1], acc[2]);
+    if (len < 1e-5) continue;
     pos.setXYZ(
       i,
       pos.getX(i) + (acc[0] / len) * thickness,

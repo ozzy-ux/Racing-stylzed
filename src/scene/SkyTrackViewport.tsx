@@ -1695,9 +1695,9 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
         const aiHopY = aiAirY + (aiHit ? aiHit.hopY : 0);
 
         ent.rig.group.position.set(
-          af.position.x + af.binormal.x * ai.lateral + af.normal.x * (0.04 + aiHopY),
-          af.position.y + af.binormal.y * ai.lateral + af.normal.y * (0.04 + aiHopY),
-          af.position.z + af.binormal.z * ai.lateral + af.normal.z * (0.04 + aiHopY)
+          af.position.x + af.binormal.x * ai.lateral + af.normal.x * (0.06 + aiHopY),
+          af.position.y + af.binormal.y * ai.lateral + af.normal.y * (0.06 + aiHopY),
+          af.position.z + af.binormal.z * ai.lateral + af.normal.z * (0.06 + aiHopY)
         );
         _kartFwd
           .set(
@@ -1798,9 +1798,9 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       const sinV = Math.sin(chassisYaw);
 
       _kartPos.set(
-        kartFrame.position.x + kartFrame.binormal.x * driveState.lateral + kartFrame.normal.x * 0.04,
-        kartFrame.position.y + kartFrame.binormal.y * driveState.lateral + kartFrame.normal.y * 0.04,
-        kartFrame.position.z + kartFrame.binormal.z * driveState.lateral + kartFrame.normal.z * 0.04
+        kartFrame.position.x + kartFrame.binormal.x * driveState.lateral + kartFrame.normal.x * 0.06,
+        kartFrame.position.y + kartFrame.binormal.y * driveState.lateral + kartFrame.normal.y * 0.06,
+        kartFrame.position.z + kartFrame.binormal.z * driveState.lateral + kartFrame.normal.z * 0.06
       );
       _kartFwd
         .set(

@@ -49,24 +49,26 @@ function drawWonkySlab(
   shadow: string,
   rng: () => number
 ): void {
-  const j = (amp: number) => (rng() - 0.5) * amp;
-  const pad = 2.6;
-  const x0 = x + pad + j(2.4);
-  const y0 = y + pad + j(1.8);
-  const x1 = x + w - pad + j(2.4);
-  const y1 = y + pad + j(1.8);
-  const x2 = x + w - pad + j(2.4);
-  const y2 = y + h - pad + j(1.8);
-  const x3 = x + pad + j(2.4);
-  const y3 = y + h - pad + j(1.8);
+  const s = Math.max(0.5, Math.min(w, h) / 40);
+  const j = (amp: number) => (rng() - 0.5) * amp * s;
+  const pad = 2.2 * s;
+  const x0 = x + pad + j(2.0);
+  const y0 = y + pad + j(1.6);
+  const x1 = x + w - pad + j(2.0);
+  const y1 = y + pad + j(1.6);
+  const x2 = x + w - pad + j(2.0);
+  const y2 = y + h - pad + j(1.6);
+  const x3 = x + pad + j(2.0);
+  const y3 = y + h - pad + j(1.6);
+  const r = 3.5 * s;
 
   const path = () => {
     ctx.beginPath();
-    ctx.moveTo(x0, y0 + 4);
-    ctx.quadraticCurveTo((x0 + x1) * 0.5, y0 + j(2.2), x1 - 4, y1);
-    ctx.quadraticCurveTo(x1 + 2, (y1 + y2) * 0.5, x2, y2 - 4);
-    ctx.quadraticCurveTo((x2 + x3) * 0.5, y2 + j(2.2), x3 + 4, y3);
-    ctx.quadraticCurveTo(x3 - 2, (y3 + y0) * 0.5, x0, y0 + 4);
+    ctx.moveTo(x0, y0 + r);
+    ctx.quadraticCurveTo((x0 + x1) * 0.5, y0 + j(1.8), x1 - r, y1);
+    ctx.quadraticCurveTo(x1 + 1.5 * s, (y1 + y2) * 0.5, x2, y2 - r);
+    ctx.quadraticCurveTo((x2 + x3) * 0.5, y2 + j(1.8), x3 + r, y3);
+    ctx.quadraticCurveTo(x3 - 1.5 * s, (y3 + y0) * 0.5, x0, y0 + r);
     ctx.closePath();
   };
 
@@ -79,26 +81,26 @@ function drawWonkySlab(
   path();
   ctx.clip();
   ctx.strokeStyle = highlight;
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = 2.8 * s;
   ctx.beginPath();
-  ctx.moveTo(x0 + 2, y0 + 4);
-  ctx.lineTo(x1 - 5, y1 + 3);
+  ctx.moveTo(x0 + 1.5 * s, y0 + 3 * s);
+  ctx.lineTo(x1 - 4 * s, y1 + 2.5 * s);
   ctx.stroke();
 
   // Soft bottom-right shadow bevel
   ctx.strokeStyle = shadow;
-  ctx.lineWidth = 3.4;
+  ctx.lineWidth = 3.0 * s;
   ctx.beginPath();
-  ctx.moveTo(x1 - 2, y1 + 4);
-  ctx.lineTo(x2 - 2, y2 - 2);
-  ctx.lineTo(x3 + 4, y3 - 2);
+  ctx.moveTo(x1 - 1.5 * s, y1 + 3 * s);
+  ctx.lineTo(x2 - 1.5 * s, y2 - 1.5 * s);
+  ctx.lineTo(x3 + 3 * s, y3 - 1.5 * s);
   ctx.stroke();
 
   // Painterly dabs
   ctx.fillStyle = highlight;
   ctx.globalAlpha = 0.22;
   ctx.beginPath();
-  ctx.ellipse(x + w * 0.36 + j(4), y + h * 0.38 + j(4), w * 0.16, h * 0.1, j(0.6), 0, Math.PI * 2);
+  ctx.ellipse(x + w * 0.36 + j(3), y + h * 0.38 + j(3), w * 0.16, h * 0.1, j(0.4), 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -367,24 +369,26 @@ function paintDeckSide(w: number, h: number, isRainforest: boolean, seed: number
     }
   }
 
-  // Painted overhanging mossy/terracotta cornice band along top lip
+  // Painted overhanging mossy/terracotta cornice band along top lip (resolution-independent)
+  const corniceH = Math.max(8, Math.round(h * 0.16));
   if (isRainforest) {
     ctx.fillStyle = '#389c5e';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(w, 0);
-    for (let x = w; x >= 0; x -= 8) {
-      ctx.lineTo(x, 11 + Math.sin(x * 0.25) * 3.5 + (rng() - 0.5) * 3);
+    const stepX = Math.max(8, Math.round(w / 18));
+    for (let x = w; x >= 0; x -= stepX) {
+      ctx.lineTo(x, corniceH + Math.sin(x * 0.08) * (corniceH * 0.32) + (rng() - 0.5) * (corniceH * 0.25));
     }
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#70d984';
-    ctx.fillRect(0, 0, w, 4);
+    ctx.fillRect(0, 0, w, Math.max(4, Math.round(h * 0.055)));
   } else {
     ctx.fillStyle = '#cc5241';
-    ctx.fillRect(0, 0, w, 8);
+    ctx.fillRect(0, 0, w, corniceH * 0.8);
     ctx.fillStyle = '#ef8870';
-    ctx.fillRect(0, 0, w, 3);
+    ctx.fillRect(0, 0, w, Math.max(3, Math.round(h * 0.045)));
   }
 
   return canvas;
@@ -402,7 +406,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const roadBump = configureTexture(new THREE.CanvasTexture(warmRoad.bump), false, maxAniso, 1, 1);
 
   const deckSideAlbedo = configureTexture(
-    new THREE.CanvasTexture(paintDeckSide(128, 64, false, 4021)),
+    new THREE.CanvasTexture(paintDeckSide(512, 256, false, 4021)),
     true,
     maxAniso,
     1,
@@ -414,18 +418,19 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const rainforestRoadBump = configureTexture(new THREE.CanvasTexture(rainRoad.bump), false, maxAniso, 1, 1);
 
   const rainforestDeckSideAlbedo = configureTexture(
-    new THREE.CanvasTexture(paintDeckSide(128, 64, true, 5519)),
+    new THREE.CanvasTexture(paintDeckSide(512, 256, true, 5519)),
     true,
     maxAniso,
     1,
     1
   );
 
-  // Start/Finish Checkered Storybook Banner (256x64)
+  // Start/Finish Checkered Storybook Banner (1024x256 crisp close-up resolution)
   const bCanvas = document.createElement('canvas');
-  bCanvas.width = 256;
-  bCanvas.height = 64;
+  bCanvas.width = 1024;
+  bCanvas.height = 256;
   const bnCtx = bCanvas.getContext('2d')!;
+  bnCtx.scale(4, 4);
   bnCtx.fillStyle = '#2c1e2e';
   bnCtx.fillRect(0, 0, 256, 64);
   bnCtx.fillStyle = '#f59e0b';
@@ -448,11 +453,12 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   finishBanner.wrapS = THREE.ClampToEdgeWrapping;
   finishBanner.wrapT = THREE.ClampToEdgeWrapping;
 
-  // Corner Chevron Sign (128x64)
+  // Corner Chevron Sign (512x256 crisp close-up resolution)
   const cCanvas = document.createElement('canvas');
-  cCanvas.width = 128;
-  cCanvas.height = 64;
+  cCanvas.width = 512;
+  cCanvas.height = 256;
   const cCtx = cCanvas.getContext('2d')!;
+  cCtx.scale(4, 4);
   cCtx.fillStyle = '#261b29';
   cCtx.fillRect(0, 0, 128, 64);
   cCtx.fillStyle = '#cc583f';
@@ -478,11 +484,12 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   chevronSign.wrapS = THREE.ClampToEdgeWrapping;
   chevronSign.wrapT = THREE.ClampToEdgeWrapping;
 
-  // Start/Finish Line Grid Decal (256x256)
+  // Start/Finish Line Grid Decal (512x512 crisp close-up resolution)
   const gCanvas = document.createElement('canvas');
-  gCanvas.width = 256;
-  gCanvas.height = 256;
+  gCanvas.width = 512;
+  gCanvas.height = 512;
   const gCtx = gCanvas.getContext('2d')!;
+  gCtx.scale(2, 2);
   gCtx.clearRect(0, 0, 256, 256);
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 13; col++) {
