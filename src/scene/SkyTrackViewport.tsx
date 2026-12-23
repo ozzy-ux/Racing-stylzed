@@ -94,6 +94,8 @@ export interface DriveTelemetry {
   screenFlash: 'damage' | 'shield' | 'boost' | 'overtake' | null;
   flashId: number;
   shuntLocked: boolean;
+  surfaceKind?: 'normal' | 'ice' | 'ash' | 'slag' | 'turbo';
+  surfaceTag?: string | null;
   rivals: RivalMinimapPoint[];
   standings: RaceStandingRow[];
 }

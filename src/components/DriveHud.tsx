@@ -26,11 +26,13 @@ import {
   PowerUpType,
 } from '../scene/raceSystem';
 import { TrackMinimap } from './TrackMinimap';
+import type { TrackAdapter } from '../scene/trackAdapter';
 
 interface DriveHudProps {
   telemetry: DriveTelemetry;
   driverId: string;
   muted: boolean;
+  trackAdapter?: TrackAdapter;
   touchInputRef: MutableRefObject<DriveInput>;
   powerUpActionRef: MutableRefObject<PowerUpActions | null>;
   onSelectDriver: (id: string) => void;
@@ -73,6 +75,7 @@ export function DriveHud({
   telemetry,
   driverId,
   muted,
+  trackAdapter,
   touchInputRef,
   powerUpActionRef,
   onSelectDriver,
@@ -325,10 +328,10 @@ export function DriveHud({
         />
       )}
 
-      {/* Live Lap Timer & Best Record (clean readout tucked under title) */}
+      {/* Live Lap Timer & Best Record (clean readout tucked under title & world switcher) */}
       <div
         className={`pointer-events-none fixed left-4 z-10 flex flex-col gap-0.5 pl-[env(safe-area-inset-left,0px)] sm:left-6 ${
-          isTouchDevice ? 'top-[158px]' : 'top-[76px] sm:top-[84px]'
+          isTouchDevice ? 'top-[198px]' : 'top-[116px] sm:top-[126px]'
         }`}
       >
         <div className="flex items-baseline gap-2">
@@ -353,12 +356,13 @@ export function DriveHud({
         )}
       </div>
 
-      {/* Compact Figure-8 Track Mini-Map with AI Rivals */}
+      {/* Compact Track Mini-Map with AI Rivals */}
       <TrackMinimap
         progressT={telemetry.t}
         boosting={telemetry.boosting}
         isTouchDevice={isTouchDevice}
         rivals={telemetry.rivals}
+        trackAdapter={trackAdapter}
       />
 
       {/* Top-Right Compact Driver Switcher + Mute + Reset */}
@@ -471,6 +475,19 @@ export function DriveHud({
             </span>
           </div>
 
+          {telemetry.surfaceTag && (
+            <span
+              className={`mb-0.5 text-[10px] font-bold uppercase tracking-widest ${
+                telemetry.surfaceKind === 'ice'
+                  ? 'text-sky-300'
+                  : telemetry.surfaceKind === 'slag'
+                    ? 'text-amber-300'
+                    : 'text-cyan-300'
+              }`}
+            >
+              {telemetry.surfaceTag}
+            </span>
+          )}
           <div className="flex items-baseline gap-1.5">
             <span
               className={`font-mono-tabular text-3xl font-semibold leading-none tracking-tight sm:text-4xl ${

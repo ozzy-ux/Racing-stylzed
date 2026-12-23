@@ -1,30 +1,74 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SkyTrackViewport, DriveTelemetry, PowerUpActions, CameraMode } from './scene/SkyTrackViewport';
 import { VolcanicViewport, VolcanicCameraMode } from './scene/VolcanicViewport';
+import { GlacierViewport, GlacierCameraMode } from './scene/GlacierViewport';
 import { LightingMood } from './scene/skyAndLighting';
 import { VolcanicMood } from './scene/volcanicSky';
+import { GlacierMood } from './scene/glacierSky';
 import { getTrackMetadata } from './scene/trackMath';
+import { getVolcanicTrackMetadata } from './scene/volcanicTrackMath';
+import { getGlacierTrackMetadata } from './scene/glacierTrackMath';
+import {
+  getAetherTrackAdapter,
+  getGlacierTrackAdapter,
+  getVolcanicTrackAdapter,
+} from './scene/trackAdapter';
 import { DriveInput } from './scene/drivePhysics';
 import { ControlDock } from './components/ControlDock';
 import { VolcanicDock } from './components/VolcanicDock';
+import { GlacierDock } from './components/GlacierDock';
 import { DriveHud } from './components/DriveHud';
 import { LandscapeGuard } from './components/LandscapeGuard';
 
-type WorldId = 'volcanic' | 'aether';
+type WorldId = 'glacier' | 'volcanic' | 'aether';
 
 function readInitialWorld(): WorldId {
-  if (typeof window === 'undefined') return 'volcanic';
+  if (typeof window === 'undefined') return 'glacier';
   const param = new URLSearchParams(window.location.search).get('world');
-  if (param === 'aether' || param === 'volcanic') return param;
-  return 'volcanic';
+  if (param === 'aether' || param === 'volcanic' || param === 'glacier') return param;
+  return 'glacier';
+}
+
+function readInitialGlacierCamera(): GlacierCameraMode {
+  if (typeof window === 'undefined') return 'drive';
+  const param = new URLSearchParams(window.location.search).get('camera');
+  if (
+    param === 'drive' ||
+    param === 'overview' ||
+    param === 'outpost' ||
+    param === 'lagoon' ||
+    param === 'jump' ||
+    param === 'ice_cave' ||
+    param === 'shipwreck' ||
+    param === 'flythrough'
+  ) {
+    return param;
+  }
+  return 'drive';
+}
+
+function readInitialGlacierMood(): GlacierMood {
+  if (typeof window === 'undefined') return 'aurora_night';
+  const param = new URLSearchParams(window.location.search).get('mood');
+  if (
+    param === 'aurora_night' ||
+    param === 'polar_dawn' ||
+    param === 'arctic_day' ||
+    param === 'whiteout_dusk'
+  ) {
+    return param;
+  }
+  return 'aurora_night';
 }
 
 function readInitialVolcanicCamera(): VolcanicCameraMode {
-  if (typeof window === 'undefined') return 'overview';
+  if (typeof window === 'undefined') return 'drive';
   const param = new URLSearchParams(window.location.search).get('camera');
   if (
+    param === 'drive' ||
     param === 'overview' ||
     param === 'foundry' ||
+    param === 'overpass' ||
     param === 'lava_falls' ||
     param === 'arch' ||
     param === 'crater' ||
@@ -32,7 +76,7 @@ function readInitialVolcanicCamera(): VolcanicCameraMode {
   ) {
     return param;
   }
-  return 'overview';
+  return 'drive';
 }
 
 function readInitialVolcanicMood(): VolcanicMood {
@@ -115,7 +159,17 @@ const INITIAL_TELEMETRY: DriveTelemetry = {
 
 export default function App() {
   const trackMeta = useMemo(() => getTrackMetadata(), []);
+  const volcanicMeta = useMemo(() => getVolcanicTrackMetadata(), []);
+  const glacierMeta = useMemo(() => getGlacierTrackMetadata(), []);
+  const aetherAdapter = useMemo(() => getAetherTrackAdapter(), []);
+  const volcanicAdapter = useMemo(() => getVolcanicTrackAdapter(), []);
+  const glacierAdapter = useMemo(() => getGlacierTrackAdapter(), []);
   const [worldId, setWorldId] = useState<WorldId>(readInitialWorld);
+  const [glacierCam, setGlacierCam] = useState<GlacierCameraMode>(readInitialGlacierCamera);
+  const [glacierMood, setGlacierMood] = useState<GlacierMood>(readInitialGlacierMood);
+  const [glacierPlaying, setGlacierPlaying] = useState(true);
+  const [glacierProgress, setGlacierProgress] = useState(0);
+  const [glacierScrub, setGlacierScrub] = useState<number | null>(null);
   const [volcanicCam, setVolcanicCam] = useState<VolcanicCameraMode>(readInitialVolcanicCamera);
   const [volcanicMood, setVolcanicMood] = useState<VolcanicMood>(readInitialVolcanicMood);
   const [volcanicPlaying, setVolcanicPlaying] = useState(true);
@@ -178,11 +232,33 @@ export default function App() {
   // Sync key state attributes to body for accessible/automated state checks
   useEffect(() => {
     document.body.dataset.world = worldId;
-    document.body.dataset.cameraMode = worldId === 'volcanic' ? volcanicCam : cameraMode;
-    document.body.dataset.lighting = worldId === 'volcanic' ? volcanicMood : lightingMood;
+    document.body.dataset.cameraMode =
+      worldId === 'glacier' ? glacierCam : worldId === 'volcanic' ? volcanicCam : cameraMode;
+    document.body.dataset.lighting =
+      worldId === 'glacier' ? glacierMood : worldId === 'volcanic' ? volcanicMood : lightingMood;
     document.body.dataset.driver = driverId;
-    document.body.dataset.trackLength = String(Math.round(trackMeta.totalLengthMeters));
-  }, [worldId, volcanicCam, volcanicMood, cameraMode, lightingMood, driverId, trackMeta.totalLengthMeters]);
+    document.body.dataset.trackLength = String(
+      Math.round(
+        worldId === 'glacier'
+          ? glacierMeta.totalLengthMeters
+          : worldId === 'volcanic'
+            ? volcanicMeta.totalLengthMeters
+            : trackMeta.totalLengthMeters
+      )
+    );
+  }, [
+    worldId,
+    glacierCam,
+    glacierMood,
+    volcanicCam,
+    volcanicMood,
+    cameraMode,
+    lightingMood,
+    driverId,
+    trackMeta.totalLengthMeters,
+    volcanicMeta.totalLengthMeters,
+    glacierMeta.totalLengthMeters,
+  ]);
 
   const handleReset = useCallback(() => {
     setResetCounter((c) => c + 1);
@@ -195,7 +271,12 @@ export default function App() {
       const key = e.key.toLowerCase();
       if (key === 'h') {
         setDockCollapsed((prev) => !prev);
-      } else if (key === 'r' && worldId === 'aether' && cameraMode === 'drive') {
+      } else if (
+        key === 'r' &&
+        ((worldId === 'aether' && cameraMode === 'drive') ||
+          (worldId === 'volcanic' && volcanicCam === 'drive') ||
+          (worldId === 'glacier' && glacierCam === 'drive'))
+      ) {
         handleReset();
       } else if (key === ' ' && worldId === 'aether' && cameraMode === 'flythrough') {
         e.preventDefault();
@@ -203,11 +284,14 @@ export default function App() {
       } else if (key === ' ' && worldId === 'volcanic' && volcanicCam === 'flythrough') {
         e.preventDefault();
         setVolcanicPlaying((prev) => !prev);
+      } else if (key === ' ' && worldId === 'glacier' && glacierCam === 'flythrough') {
+        e.preventDefault();
+        setGlacierPlaying((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [worldId, cameraMode, volcanicCam, handleReset]);
+  }, [worldId, cameraMode, volcanicCam, glacierCam, handleReset]);
 
   // Auto Tour scenic cycling (~7.5s per vista, 11s for flythrough)
   useEffect(() => {
@@ -292,20 +376,80 @@ export default function App() {
 
   const handleToggleVolcanicPlay = useCallback(() => setVolcanicPlaying((p) => !p), []);
 
+  const handleGlacierUserOrbit = useCallback(() => {
+    setGlacierCam('orbit');
+  }, []);
+
+  const handleGlacierCamChange = useCallback((mode: GlacierCameraMode) => {
+    setGlacierCam(mode);
+    if (mode === 'flythrough') {
+      setGlacierPlaying(true);
+    }
+  }, []);
+
+  const handleGlacierScrub = useCallback((t: number) => {
+    setGlacierProgress(t);
+    setGlacierScrub(t);
+  }, []);
+
+  const handleGlacierScrubConsumed = useCallback(() => {
+    setGlacierScrub(null);
+  }, []);
+
+  const handleToggleGlacierPlay = useCallback(() => setGlacierPlaying((p) => !p), []);
+
   const kmLabel = (trackMeta.totalLengthMeters / 1000).toFixed(2);
   const elevLabel = Math.round(trackMeta.elevationSpanMeters);
+  const volcanicKmLabel = (volcanicMeta.totalLengthMeters / 1000).toFixed(2);
+  const volcanicElevLabel = Math.round(volcanicMeta.elevationSpanMeters);
+  const glacierKmLabel = (glacierMeta.totalLengthMeters / 1000).toFixed(2);
+  const glacierElevLabel = Math.round(glacierMeta.elevationSpanMeters);
+
+  const isDriveMode =
+    (worldId === 'glacier' && glacierCam === 'drive') ||
+    (worldId === 'volcanic' && volcanicCam === 'drive') ||
+    (worldId === 'aether' && cameraMode === 'drive');
+
+  const activeAdapter =
+    worldId === 'glacier'
+      ? glacierAdapter
+      : worldId === 'volcanic'
+        ? volcanicAdapter
+        : aetherAdapter;
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#090d1e]">
       {/* Isolated Full-Viewport 3D WebGL Canvas */}
-      {worldId === 'volcanic' ? (
+      {worldId === 'glacier' ? (
+        <GlacierViewport
+          cameraMode={glacierCam}
+          lightingMood={glacierMood}
+          driverId={driverId}
+          isPlaying={glacierPlaying}
+          scrubTarget={glacierScrub}
+          touchInputRef={touchInputRef}
+          powerUpActionRef={powerUpActionRef}
+          resetCounter={resetCounter}
+          muted={muted}
+          onUserOrbit={handleGlacierUserOrbit}
+          onProgress={setGlacierProgress}
+          onDriveTelemetry={setTelemetry}
+          onScrubConsumed={handleGlacierScrubConsumed}
+        />
+      ) : worldId === 'volcanic' ? (
         <VolcanicViewport
           cameraMode={volcanicCam}
           lightingMood={volcanicMood}
+          driverId={driverId}
           isPlaying={volcanicPlaying}
           scrubTarget={volcanicScrub}
+          touchInputRef={touchInputRef}
+          powerUpActionRef={powerUpActionRef}
+          resetCounter={resetCounter}
+          muted={muted}
           onUserOrbit={handleVolcanicUserOrbit}
           onProgress={setVolcanicProgress}
+          onDriveTelemetry={setTelemetry}
           onScrubConsumed={handleVolcanicScrubConsumed}
         />
       ) : (
@@ -327,18 +471,30 @@ export default function App() {
       )}
 
       {/* Minimal Top-Left Display Title, Track Specs & World Switcher */}
-      <header className="pointer-events-none fixed left-4 top-4 z-10 max-w-sm pl-[env(safe-area-inset-left,0px)] sm:left-6 sm:top-5">
+      <header className="pointer-events-none fixed left-4 top-4 z-10 max-w-md pl-[env(safe-area-inset-left,0px)] sm:left-6 sm:top-5">
         <h1 className="hud-text-shadow font-display text-xl font-bold tracking-wide text-white sm:text-3xl">
-          {worldId === 'volcanic' ? 'Ignis Caldera' : 'Aether Circuit'}
+          {worldId === 'glacier'
+            ? 'Boreal Ridge'
+            : worldId === 'volcanic'
+              ? 'Ignis Caldera'
+              : 'Aether Circuit'}
         </h1>
         <p className="hud-text-shadow mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-100/95 sm:gap-2 sm:text-xs">
-          {worldId === 'volcanic' ? (
+          {worldId === 'glacier' ? (
             <>
-              <span>Track 2 Environment</span>
+              <span className="font-mono-tabular">{glacierKmLabel} km</span>
               <span aria-hidden="true">·</span>
-              <span>Grounded Caldera</span>
+              <span>Glacier Circuit</span>
               <span aria-hidden="true">·</span>
-              <span>Magma Basin</span>
+              <span className="font-mono-tabular">{glacierElevLabel}m elevation</span>
+            </>
+          ) : worldId === 'volcanic' ? (
+            <>
+              <span className="font-mono-tabular">{volcanicKmLabel} km</span>
+              <span aria-hidden="true">·</span>
+              <span>Caldera Circuit</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-tabular">{volcanicElevLabel}m elevation</span>
             </>
           ) : (
             <>
@@ -351,16 +507,38 @@ export default function App() {
           )}
         </p>
 
-        {/* Clean 2-World Switcher */}
+        {/* Compact 3-World Switcher */}
         <div
           role="group"
           aria-label="Select track environment"
-          className="pointer-events-auto mt-2.5 inline-flex items-center gap-1 rounded-lg border border-white/14 bg-[#0e1020]/88 p-1 shadow-lg shadow-black/40"
+          className="pointer-events-auto mt-2.5 inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-lg border border-white/14 bg-[#07101f]/88 p-1 shadow-lg shadow-black/40"
         >
           <button
             type="button"
+            aria-pressed={worldId === 'glacier'}
+            onClick={() => {
+              if (worldId !== 'glacier') {
+                setTelemetry(INITIAL_TELEMETRY);
+                setWorldId('glacier');
+              }
+            }}
+            className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 ${
+              worldId === 'glacier'
+                ? 'bg-sky-300 text-[#061524]'
+                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            Boreal Ridge
+          </button>
+          <button
+            type="button"
             aria-pressed={worldId === 'volcanic'}
-            onClick={() => setWorldId('volcanic')}
+            onClick={() => {
+              if (worldId !== 'volcanic') {
+                setTelemetry(INITIAL_TELEMETRY);
+                setWorldId('volcanic');
+              }
+            }}
             className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
               worldId === 'volcanic'
                 ? 'bg-amber-400 text-[#180d14]'
@@ -372,7 +550,12 @@ export default function App() {
           <button
             type="button"
             aria-pressed={worldId === 'aether'}
-            onClick={() => setWorldId('aether')}
+            onClick={() => {
+              if (worldId !== 'aether') {
+                setTelemetry(INITIAL_TELEMETRY);
+                setWorldId('aether');
+              }
+            }}
             className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
               worldId === 'aether'
                 ? 'bg-cyan-400 text-[#071022]'
@@ -385,18 +568,19 @@ export default function App() {
       </header>
 
       {/* Subtle top-right orbit hint when in scenic views */}
-      {(worldId === 'volcanic' || cameraMode !== 'drive') && (
+      {!isDriveMode && (
         <p className="hud-text-shadow pointer-events-none fixed right-6 top-6 z-10 hidden text-[11px] font-medium text-slate-100/85 sm:block">
           Drag to orbit · Scroll to zoom · H to hide HUD
         </p>
       )}
 
-      {/* Driving HUD (Track 1 only while Track 2 focuses on environment) */}
-      {worldId === 'aether' && cameraMode === 'drive' && (
+      {/* Driving HUD (active on whichever world is in Drive mode) */}
+      {isDriveMode && (
         <DriveHud
           telemetry={telemetry}
           driverId={driverId}
           muted={muted}
+          trackAdapter={activeAdapter}
           touchInputRef={touchInputRef}
           powerUpActionRef={powerUpActionRef}
           onSelectDriver={setDriverId}
@@ -406,12 +590,27 @@ export default function App() {
       )}
 
       {/* Unified Collapsible Bottom Control Dock */}
-      {worldId === 'volcanic' ? (
+      {worldId === 'glacier' ? (
+        <GlacierDock
+          cameraMode={glacierCam}
+          lightingMood={glacierMood}
+          isPlaying={glacierPlaying}
+          progressT={glacierProgress}
+          totalLengthMeters={glacierMeta.totalLengthMeters}
+          collapsed={dockCollapsed}
+          onCameraModeChange={handleGlacierCamChange}
+          onLightingMoodChange={setGlacierMood}
+          onTogglePlay={handleToggleGlacierPlay}
+          onScrub={handleGlacierScrub}
+          onToggleCollapsed={handleToggleCollapsed}
+        />
+      ) : worldId === 'volcanic' ? (
         <VolcanicDock
           cameraMode={volcanicCam}
           lightingMood={volcanicMood}
           isPlaying={volcanicPlaying}
           progressT={volcanicProgress}
+          totalLengthMeters={volcanicMeta.totalLengthMeters}
           collapsed={dockCollapsed}
           onCameraModeChange={handleVolcanicCamChange}
           onLightingMoodChange={setVolcanicMood}

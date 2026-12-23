@@ -1,13 +1,22 @@
 import { memo, useEffect, useRef, useState } from 'react';
+import type { MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createVolcanicSkyAndLighting, VOLCANIC_MOODS, VolcanicMood } from './volcanicSky';
-import { buildVolcanicWorld } from './volcanicWorld';
+import { buildVolcanicWorld, getVolcanicHeight } from './volcanicWorld';
+import { buildVolcanicTrack } from './volcanicTrackBuilder';
+import { sampleVolcanicTrackAt, VOLCANIC_START_T } from './volcanicTrackMath';
+import { getVolcanicTrackAdapter } from './trackAdapter';
+import { createRaceController } from './raceController';
+import type { DriveInput } from './drivePhysics';
+import type { DriveTelemetry, PowerUpActions } from './SkyTrackViewport';
 
 export type VolcanicCameraMode =
+  | 'drive'
   | 'overview'
   | 'foundry'
+  | 'overpass'
   | 'lava_falls'
   | 'arch'
   | 'crater'
@@ -17,10 +26,16 @@ export type VolcanicCameraMode =
 export interface VolcanicViewportProps {
   cameraMode: VolcanicCameraMode;
   lightingMood: VolcanicMood;
+  driverId: string;
   isPlaying: boolean;
   scrubTarget: number | null;
+  touchInputRef: MutableRefObject<DriveInput>;
+  powerUpActionRef?: MutableRefObject<PowerUpActions | null>;
+  resetCounter: number;
+  muted?: boolean;
   onUserOrbit: () => void;
   onProgress: (t: number) => void;
+  onDriveTelemetry: (telemetry: DriveTelemetry) => void;
   onScrubConsumed: () => void;
 }
 
@@ -49,10 +64,16 @@ function detectMobileGpu(): boolean {
 export const VolcanicViewport = memo(function VolcanicViewport({
   cameraMode,
   lightingMood,
+  driverId,
   isPlaying,
   scrubTarget,
+  touchInputRef,
+  powerUpActionRef,
+  resetCounter,
+  muted = false,
   onUserOrbit,
   onProgress,
+  onDriveTelemetry,
   onScrubConsumed,
 }: VolcanicViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -61,31 +82,44 @@ export const VolcanicViewport = memo(function VolcanicViewport({
   const stateRef = useRef({
     cameraMode,
     lightingMood,
+    driverId,
     isPlaying,
     scrubTarget,
+    resetCounter,
+    muted,
     onUserOrbit,
     onProgress,
+    onDriveTelemetry,
     onScrubConsumed,
   });
   stateRef.current.cameraMode = cameraMode;
   stateRef.current.lightingMood = lightingMood;
+  stateRef.current.driverId = driverId;
   stateRef.current.isPlaying = isPlaying;
   stateRef.current.scrubTarget = scrubTarget;
+  stateRef.current.resetCounter = resetCounter;
+  stateRef.current.muted = muted;
   stateRef.current.onUserOrbit = onUserOrbit;
   stateRef.current.onProgress = onProgress;
+  stateRef.current.onDriveTelemetry = onDriveTelemetry;
   stateRef.current.onScrubConsumed = onScrubConsumed;
 
   const appliedRef = useRef({
     cameraMode,
+    driverId,
+    resetCounter,
     transitionActive: false,
     applyMoodFn: null as null | ((m: VolcanicMood) => void),
+    swapDriverFn: null as null | ((id: string) => void),
+    resetDriveFn: null as null | (() => void),
+    setMutedFn: null as null | ((m: boolean) => void),
   });
 
   useEffect(() => {
     appliedRef.current.cameraMode = cameraMode;
-    if (cameraMode !== 'orbit' && cameraMode !== 'flythrough') {
+    if (cameraMode !== 'orbit' && cameraMode !== 'flythrough' && cameraMode !== 'drive') {
       appliedRef.current.transitionActive = true;
-    } else if (cameraMode === 'flythrough') {
+    } else {
       appliedRef.current.transitionActive = false;
     }
   }, [cameraMode]);
@@ -93,6 +127,24 @@ export const VolcanicViewport = memo(function VolcanicViewport({
   useEffect(() => {
     appliedRef.current.applyMoodFn?.(lightingMood);
   }, [lightingMood]);
+
+  useEffect(() => {
+    if (appliedRef.current.driverId !== driverId) {
+      appliedRef.current.driverId = driverId;
+      appliedRef.current.swapDriverFn?.(driverId);
+    }
+  }, [driverId]);
+
+  useEffect(() => {
+    if (appliedRef.current.resetCounter !== resetCounter) {
+      appliedRef.current.resetCounter = resetCounter;
+      appliedRef.current.resetDriveFn?.();
+    }
+  }, [resetCounter]);
+
+  useEffect(() => {
+    appliedRef.current.setMutedFn?.(muted);
+  }, [muted]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -139,64 +191,71 @@ export const VolcanicViewport = memo(function VolcanicViewport({
     const world = buildVolcanicWorld({ isMobile });
     scene.add(world.group);
 
+    const volcanicTrack = buildVolcanicTrack({
+      maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+      getTerrainHeight: getVolcanicHeight,
+    });
+    scene.add(volcanicTrack.group);
+
     camera.position.copy(world.anchors.overviewPos);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 28;
-    controls.maxDistance = 1350;
+    controls.minDistance = 24;
+    controls.maxDistance = 1550;
     controls.maxPolarAngle = Math.PI * 0.49; // stay comfortably above the molten lake
     controls.target.copy(world.anchors.overviewTarget);
     controls.update();
 
     const onControlStart = () => {
       appliedRef.current.transitionActive = false;
-      if (stateRef.current.cameraMode !== 'orbit') {
+      if (stateRef.current.cameraMode !== 'orbit' && stateRef.current.cameraMode !== 'drive') {
         stateRef.current.onUserOrbit();
       }
     };
     controls.addEventListener('start', onControlStart);
 
-    // Apply initial mood to world meshes too
+    // Mount full 6-car race controller onto the 3.55 km Ignis Caldera circuit
+    const volcanicAdapter = getVolcanicTrackAdapter();
+    const race = createRaceController({
+      scene,
+      camera,
+      controls,
+      track: volcanicAdapter,
+      initialDriverId: stateRef.current.driverId,
+      initialMuted: stateRef.current.muted,
+      initialDriveActive: stateRef.current.cameraMode === 'drive',
+      touchInputRef,
+      powerUpActionRef,
+      onTelemetry: (tel) => stateRef.current.onDriveTelemetry(tel),
+    });
+    appliedRef.current.swapDriverFn = (id: string) => race.swapDriver(id);
+    appliedRef.current.resetDriveFn = () => race.reset();
+    appliedRef.current.setMutedFn = (m: boolean) => race.setMuted(m);
+
+    const onKeyDown = (e: KeyboardEvent) =>
+      race.handleKeyDown(e, stateRef.current.cameraMode === 'drive');
+    const onKeyUp = (e: KeyboardEvent) => race.handleKeyUp(e);
+    const onUnlockAudio = () => race.unlockAudio();
+    window.addEventListener('pointerdown', onUnlockAudio, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onUnlockAudio, { passive: true });
+    window.addEventListener('keyup', onKeyUp);
+
+    // Apply initial mood to world & road meshes
     world.applyMood(stateRef.current.lightingMood);
+    volcanicTrack.applyMood(stateRef.current.lightingMood);
     appliedRef.current.applyMoodFn = (m: VolcanicMood) => {
       skyRig.applyMood(m, renderer);
       world.applyMood(m);
+      volcanicTrack.applyMood(m);
     };
 
     // Pre-compile shaders once on GPU devices for silky first frame
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
-
-    // Scenic smooth orbital flythrough spline circling the entire caldera basin
-    const flyCurve = new THREE.CatmullRomCurve3(
-      [
-        new THREE.Vector3(310, 145, 360),
-        new THREE.Vector3(385, 118, 45),
-        new THREE.Vector3(245, 108, -265),
-        new THREE.Vector3(-45, 165, -365),
-        new THREE.Vector3(-310, 115, -215),
-        new THREE.Vector3(-355, 138, 130),
-        new THREE.Vector3(-85, 148, 355),
-      ],
-      true,
-      'centripetal'
-    );
-    const flyLookCurve = new THREE.CatmullRomCurve3(
-      [
-        new THREE.Vector3(120, 48, 140),
-        new THREE.Vector3(180, 62, -135),
-        new THREE.Vector3(-15, 135, -80),
-        new THREE.Vector3(-180, 68, -195),
-        new THREE.Vector3(-250, 56, -90),
-        new THREE.Vector3(-45, 125, -45),
-        new THREE.Vector3(145, 58, 185),
-      ],
-      true,
-      'centripetal'
-    );
 
     const resizeObserver = new ResizeObserver(() => {
       const w = container.clientWidth || window.innerWidth;
@@ -216,7 +275,7 @@ export const VolcanicViewport = memo(function VolcanicViewport({
     let frameId = 0;
     let lastMs = performance.now();
     let elapsed = 0;
-    let flyT = 0;
+    let flyT = VOLCANIC_START_T;
     let lastReportedMs = 0;
 
     function getPresetFor(mode: VolcanicCameraMode): [THREE.Vector3, THREE.Vector3] {
@@ -224,6 +283,8 @@ export const VolcanicViewport = memo(function VolcanicViewport({
       switch (mode) {
         case 'foundry':
           return [a.foundryPos, a.foundryTarget];
+        case 'overpass':
+          return [a.overpassPos, a.overpassTarget];
         case 'lava_falls':
           return [a.lavaFallsPos, a.lavaFallsTarget];
         case 'arch':
@@ -271,22 +332,34 @@ export const VolcanicViewport = memo(function VolcanicViewport({
         s.onScrubConsumed();
       }
 
+      const driveActive = s.cameraMode === 'drive';
       if (s.cameraMode === 'flythrough') {
         if (s.isPlaying) {
-          flyT = (flyT + dt * 0.022) % 1;
+          flyT = (flyT + dt * 0.024) % 1;
           if (now - lastReportedMs > 120) {
             lastReportedMs = now;
             s.onProgress(flyT);
           }
         }
-        flyCurve.getPointAt(flyT, _flyPos);
-        flyLookCurve.getPointAt(flyT, _flyTarget);
-        const lambda = isSoftwareGl ? 18 : 4.2;
+        // Smooth low cinematic chase right along the 3.55 km volcanic circuit!
+        const f = sampleVolcanicTrackAt(flyT);
+        const fAhead = sampleVolcanicTrackAt((flyT + 0.018) % 1);
+        _flyPos.set(
+          f.position.x - f.tangent.x * 26 + f.normal.x * 13.5,
+          f.position.y - f.tangent.y * 26 + f.normal.y * 13.5,
+          f.position.z - f.tangent.z * 26 + f.normal.z * 13.5
+        );
+        _flyTarget.set(
+          fAhead.position.x + fAhead.normal.x * 3.5,
+          fAhead.position.y + fAhead.normal.y * 3.5,
+          fAhead.position.z + fAhead.normal.z * 3.5
+        );
+        const lambda = isSoftwareGl ? 18 : 5.2;
         const k = 1 - Math.exp(-lambda * dt);
         camera.position.lerp(_flyPos, k);
         controls.target.lerp(_flyTarget, k);
         controls.update();
-      } else if (appliedRef.current.transitionActive && s.cameraMode !== 'orbit') {
+      } else if (!driveActive && appliedRef.current.transitionActive && s.cameraMode !== 'orbit') {
         const [p, t] = getPresetFor(s.cameraMode);
         _desiredPos.copy(p);
         _desiredTarget.copy(t);
@@ -301,12 +374,15 @@ export const VolcanicViewport = memo(function VolcanicViewport({
         ) {
           appliedRef.current.transitionActive = false;
         }
-      } else {
+      } else if (!driveActive) {
         controls.update();
       }
 
+      // Advance sky, lava world, animated track, and 6-car race simulation
       skyRig.update(elapsed);
       world.update(elapsed);
+      volcanicTrack.update(elapsed);
+      race.update({ dt, now, simTime: elapsed, driveActive });
 
       renderer.render(scene, camera);
 
@@ -324,10 +400,16 @@ export const VolcanicViewport = memo(function VolcanicViewport({
       cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
       resizeObserver.disconnect();
+      window.removeEventListener('pointerdown', onUnlockAudio);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onUnlockAudio);
+      window.removeEventListener('keyup', onKeyUp);
       controls.removeEventListener('start', onControlStart);
       controls.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+      race.dispose();
+      volcanicTrack.dispose();
       world.dispose();
       skyRig.dispose();
       envTarget.dispose();
@@ -336,6 +418,9 @@ export const VolcanicViewport = memo(function VolcanicViewport({
         container.removeChild(renderer.domElement);
       }
       appliedRef.current.applyMoodFn = null;
+      appliedRef.current.swapDriverFn = null;
+      appliedRef.current.resetDriveFn = null;
+      appliedRef.current.setMutedFn = null;
     };
   }, []);
 

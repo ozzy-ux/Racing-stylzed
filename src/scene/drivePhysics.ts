@@ -1,12 +1,10 @@
+import { TRACK_WIDTH } from './trackMath';
 import {
-  BOOST_PADS,
-  getLateralBounds,
-  getTrackRampOffsetAt,
-  isInTrackGap,
-  sampleTrackAt,
-  TRACK_GAP_JUMP,
-  TRACK_WIDTH,
-} from './trackMath';
+  getAetherTrackAdapter,
+  resolveSplitDividerAt,
+  TrackAdapter,
+  TrackSurfaceKind,
+} from './trackAdapter';
 
 export interface DriveInput {
   throttle: number; // 0..1
@@ -45,6 +43,8 @@ export interface DriveState {
   steerInput?: number; // smoothed steering input (-1..1) so steering never step-jumps
   driftBlend?: number; // smoothed 0..1 blend into drift turn characteristics
   latImpulse?: number; // smoothly decaying lateral knock/bump velocity (m/s)
+  surfaceKind?: TrackSurfaceKind; // live surface type under the kart
+  surfaceTag?: string | null; // short HUD callout for special zones (BLACK ICE / HOT SLAG / TURBO LANE)
 }
 
 export const DRIVE_CONSTANTS = {
@@ -109,6 +109,8 @@ export function createInitialDriveState(startT: number = DRIVE_CONSTANTS.START_T
     steerInput: 0,
     driftBlend: 0,
     latImpulse: 0,
+    surfaceKind: 'normal',
+    surfaceTag: null,
   };
 }
 
@@ -116,10 +118,11 @@ export function stepDrivePhysics(
   state: DriveState,
   input: DriveInput,
   dtRaw: number,
-  totalLengthMeters: number
+  totalLengthMeters: number,
+  track: TrackAdapter = getAetherTrackAdapter()
 ): DriveState {
   const dt = Math.min(0.05, Math.max(0.001, dtRaw));
-  const frame = sampleTrackAt(state.t);
+  const frame = track.sampleAt(state.t);
 
   const throttle = Math.max(0, Math.min(1, input.throttle));
   const steer = Math.max(-1, Math.min(1, input.steer));
@@ -172,14 +175,18 @@ export function stepDrivePhysics(
   if (boostPadCooldown > 0) boostPadCooldown = Math.max(0, boostPadCooldown - dt);
   if (driftHopTimer > 0) driftHopTimer = Math.max(0, driftHopTimer - dt);
 
+  // Track-specific surface physics (slick Black Ice, gritty Basalt, superheated Slag, Turbo Lane)
+  const surface = track.getSurfaceAt(state.t, state.lateral);
+
   // Subtle slope resistance / downhill gravity bonus
   const slopeAccel = -frame.tangent.y * 9.5;
+  const surfaceMaxSpeed = DRIVE_CONSTANTS.MAX_SPEED * surface.speedMul;
   const targetMaxSpeed =
     boostTimer > 0
       ? lastBoostTier === 2
-        ? DRIVE_CONSTANTS.SUPER_BOOST_MAX_SPEED
-        : DRIVE_CONSTANTS.BOOST_MAX_SPEED
-      : DRIVE_CONSTANTS.MAX_SPEED;
+        ? DRIVE_CONSTANTS.SUPER_BOOST_MAX_SPEED * Math.max(1, surface.speedMul * 0.99)
+        : DRIVE_CONSTANTS.BOOST_MAX_SPEED * Math.max(1, surface.speedMul * 0.99)
+      : surfaceMaxSpeed;
 
   if (boostTimer > 0) {
     // Turbo boost punches toward boost speed
@@ -224,11 +231,11 @@ export function stepDrivePhysics(
     // Steering into the drift charges fastest; neutral sweeps steadily; counter-steering holds line & slowly builds
     const alignedSteer = steer * driftDir; // -1 (counter) .. +1 (tighten)
     const chargeRate =
-      alignedSteer > 0.05
+      (alignedSteer > 0.05
         ? 0.68 + alignedSteer * 0.34
         : alignedSteer < -0.05
           ? Math.max(0.22, 0.44 + alignedSteer * 0.22)
-          : 0.48;
+          : 0.48) * surface.driftChargeMul;
     driftCharge = Math.min(1, driftCharge + chargeRate * dt);
 
     // Light cornering drag so drifting keeps high-speed arcade momentum
@@ -262,9 +269,9 @@ export function stepDrivePhysics(
   const speedSlipScale = Math.min(1, Math.abs(speed) / 36);
   const targetSlip =
     driftDir !== 0
-      ? driftDir * Math.max(0.14, 0.25 + alignedForSlip * 0.1) * speedSlipScale
+      ? driftDir * Math.max(0.14, 0.25 + alignedForSlip * 0.1) * speedSlipScale * surface.driftSlip
       : 0;
-  const slipResponse = driftDir !== 0 ? 9.5 : 11.5;
+  const slipResponse = (driftDir !== 0 ? 9.5 : 11.5) * Math.min(1.15, Math.max(0.68, surface.grip));
   driftSlip += (targetSlip - driftSlip) * (1 - Math.exp(-slipResponse * dt));
   if (Math.abs(driftSlip) < 0.001 && driftDir === 0) driftSlip = 0;
 
@@ -301,10 +308,17 @@ export function stepDrivePhysics(
   const speedAuthority = normalAuthority * (1 - driftBlend) + driftAuthority * driftBlend;
   const turnScale = 1.28 * (1 - driftBlend) + 1.52 * driftBlend;
 
-  // Lateral control reduced slightly in mid-air so jumps feel weighty & thrilling
+  // Lateral control reduced slightly in mid-air and influenced by local surface grip (e.g. Black Ice)
   const steerAirScale = airborne ? 0.35 : 1.0;
+  const gripTurnScale = airborne ? 1.0 : Math.min(1.12, Math.max(0.76, surface.grip));
   const turnRate =
-    turnScale * turnInput * speedSteerFactor * speedAuthority * speedSign * steerAirScale;
+    turnScale *
+    turnInput *
+    speedSteerFactor *
+    speedAuthority *
+    speedSign *
+    steerAirScale *
+    gripTurnScale;
   headingOffset += turnRate * dt;
 
   // 100% manual steering: no auto-alignment toward the track tangent.
@@ -321,7 +335,7 @@ export function stepDrivePhysics(
   const ds = Math.cos(headingOffset) * speed * dt;
   let dl = Math.sin(headingOffset) * speed * dt;
 
-  // Smooth outward slide momentum coupled to chassis slip angle (no binary snap)
+  // Smooth outward slide momentum coupled to chassis slip angle (wider sweep on ice!)
   if (!airborne && Math.abs(driftSlip) > 0.001) {
     dl -= driftSlip * Math.abs(speed) * 0.30 * dt;
   }
@@ -342,23 +356,24 @@ export function stepDrivePhysics(
   t = ((t + dT) % 1 + 1) % 1;
   lapProgress += dT;
 
-  // --- Skybridge Gap Jump Ramp Launch & Ballistic Airtime ---
-  const nextFrame = sampleTrackAt(t);
+  // --- Optional Skybridge Gap Jump Ramp Launch & Ballistic Airtime ---
+  const nextFrame = track.sampleAt(t);
+  const gapJump = track.gapJump;
   const crossingGapStart =
-    prevT <= TRACK_GAP_JUMP.gapStartT && t > TRACK_GAP_JUMP.gapStartT && dT > 0;
+    gapJump !== null && prevT <= gapJump.gapStartT && t > gapJump.gapStartT && dT > 0;
 
-  if (!airborne && crossingGapStart) {
+  if (gapJump && !airborne && crossingGapStart) {
     airborne = true;
-    airHeight = TRACK_GAP_JUMP.rampHeightMeters;
+    airHeight = gapJump.rampHeightMeters;
     airVelY = Math.max(5.5, Math.min(16.0, speed * 0.145 + 1.5));
     driftDir = 0;
     driftCharge = 0;
     driftHopTimer = 0;
     jumpLaunchCounter += 1;
-  } else if (!airborne && isInTrackGap(t)) {
+  } else if (gapJump && !airborne && track.isInGap(t)) {
     // Reversing/creeping slowly onto the open chasm drops straight in
     airborne = true;
-    airHeight = Math.max(0, getTrackRampOffsetAt(prevT));
+    airHeight = Math.max(0, track.getRampOffsetAt(prevT));
     airVelY = Math.max(0, speed * 0.12);
   }
 
@@ -366,7 +381,7 @@ export function stepDrivePhysics(
   if (airborne) {
     airVelY -= DRIVE_CONSTANTS.JUMP_GRAVITY * dt;
     airHeight += airVelY * dt;
-    const overGap = isInTrackGap(t);
+    const overGap = track.isInGap(t);
     if (overGap) {
       if (airHeight < -0.55) {
         fellOff = true;
@@ -378,7 +393,7 @@ export function stepDrivePhysics(
         lastBoostTier = 0;
       }
     } else {
-      const groundH = getTrackRampOffsetAt(t);
+      const groundH = track.getRampOffsetAt(t);
       if (airHeight <= groundH) {
         airHeight = groundH;
         airVelY = 0;
@@ -387,11 +402,36 @@ export function stepDrivePhysics(
       }
     }
   } else {
-    airHeight = getTrackRampOffsetAt(t);
+    airHeight = track.getRampOffsetAt(t);
+  }
+
+  // Solid tapered collision against the split-path central median island
+  if (!airborne && track.splitSection) {
+    const divider = resolveSplitDividerAt(track.splitSection, t);
+    if (divider) {
+      const kartHalfW = 1.08;
+      const offsetFromCenter = lateral - divider.centerLateral;
+      const minClear = divider.halfWidth + kartHalfW;
+      if (Math.abs(offsetFromCenter) < minClear) {
+        const pushSign =
+          Math.abs(offsetFromCenter) > 0.02
+            ? Math.sign(offsetFromCenter)
+            : state.lateral >= divider.centerLateral
+              ? 1
+              : -1;
+        lateral = divider.centerLateral + pushSign * minClear;
+        latImpulse = pushSign * Math.max(Math.abs(latImpulse), 6.5);
+        headingOffset *= 0.65;
+        if (speed > 20) {
+          speed *= 1 - Math.min(0.14, dt * 1.15);
+        }
+        wallHitTimer = Math.max(wallHitTimer, 0.22);
+      }
+    }
   }
 
   // Dynamic open-edge danger zone based on local variable track width!
-  const { maxLateral, fallOffLateral } = getLateralBounds(nextFrame.width);
+  const { maxLateral, fallOffLateral } = track.getLateralBounds(nextFrame.width);
   if (!fellOff && !airborne) {
     if (Math.abs(lateral) > fallOffLateral) {
       fellOff = true;
@@ -405,12 +445,12 @@ export function stepDrivePhysics(
       const edgeSpan = Math.max(0.1, fallOffLateral - maxLateral);
       const edgeDepth = Math.min(1, (Math.abs(lateral) - maxLateral) / edgeSpan);
       if (speed > 18) {
-        // Progressive rumble & scrub so riding the limit feels tense and readable
-        speed *= 1 - Math.min(0.22, dt * (0.28 + edgeDepth * edgeDepth * 0.95));
+        // Progressive rumble & scrub scaled by surface shoulder drag (deeper snow / gritty ash)
+        speed *= 1 - Math.min(0.28, dt * (0.28 + edgeDepth * edgeDepth * 0.95) * surface.shoulderDragMul);
         wallHitTimer = Math.max(wallHitTimer, 0.08 + edgeDepth * 0.16);
       }
     }
-  } else if (!fellOff && airborne && !isInTrackGap(t) && Math.abs(lateral) > fallOffLateral + 1.0) {
+  } else if (!fellOff && airborne && !track.isInGap(t) && Math.abs(lateral) > fallOffLateral + 1.0) {
     fellOff = true;
     airborne = false;
     boostTimer = 0;
@@ -418,7 +458,7 @@ export function stepDrivePhysics(
   }
 
   // Count lap crossings when passing the Start/Finish gate forward (skip initial spawn roll-through)
-  const finishT = DRIVE_CONSTANTS.FINISH_T;
+  const finishT = track.finishT;
   if (prevT < finishT && t >= finishT && dT > 0 && lapProgress >= 0.5) {
     lap += 1;
   }
@@ -427,11 +467,10 @@ export function stepDrivePhysics(
     distanceDriven += ds;
   }
 
-  // Check overlap with glowing track boost pads
+  // Check overlap with glowing track boost pads (including bonus split-shortcut pad)
   if (boostPadCooldown <= 0 && speed > 4) {
     const kartHalfW = 1.15;
-    for (let i = 0; i < BOOST_PADS.length; i++) {
-      const pad = BOOST_PADS[i];
+    const checkPad = (pad: { t: number; lateralCenter: number; widthMeters: number; lengthMeters: number }): boolean => {
       let dtPad = Math.abs(t - pad.t);
       if (dtPad > 0.5) dtPad = 1 - dtPad;
       const halfLenT = (pad.lengthMeters * 0.5 + 1.8) / Math.max(1, totalLengthMeters);
@@ -440,8 +479,19 @@ export function stepDrivePhysics(
         speed = Math.max(speed, DRIVE_CONSTANTS.MAX_SPEED * 0.98);
         boostPadCooldown = 0.65;
         padHitCounter += 1;
+        return true;
+      }
+      return false;
+    };
+    let hit = false;
+    for (let i = 0; i < track.boostPads.length; i++) {
+      if (checkPad(track.boostPads[i])) {
+        hit = true;
         break;
       }
+    }
+    if (!hit && track.splitSection) {
+      checkPad(track.splitSection.shortcutBoostPad);
     }
   }
 
@@ -477,5 +527,7 @@ export function stepDrivePhysics(
     steerInput,
     driftBlend,
     latImpulse,
+    surfaceKind: surface.kind,
+    surfaceTag: surface.hudTag,
   };
 }

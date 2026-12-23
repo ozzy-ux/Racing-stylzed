@@ -8,6 +8,7 @@ interface VolcanicDockProps {
   lightingMood: VolcanicMood;
   isPlaying: boolean;
   progressT: number;
+  totalLengthMeters: number;
   collapsed: boolean;
   onCameraModeChange: (mode: VolcanicCameraMode) => void;
   onLightingMoodChange: (mood: VolcanicMood) => void;
@@ -17,12 +18,14 @@ interface VolcanicDockProps {
 }
 
 const CAMERA_ITEMS: Array<{ id: VolcanicCameraMode; label: string }> = [
+  { id: 'drive', label: 'Drive' },
   { id: 'overview', label: 'Overview' },
   { id: 'foundry', label: 'Foundry Gate' },
+  { id: 'overpass', label: 'Overpass' },
   { id: 'lava_falls', label: 'Lava Falls' },
-  { id: 'arch', label: 'Magma Arch' },
+  { id: 'arch', label: 'Magma Cavern' },
   { id: 'crater', label: 'Crater' },
-  { id: 'flythrough', label: 'Flythrough' },
+  { id: 'flythrough', label: 'Track Tour' },
 ];
 
 const MOOD_ITEMS: VolcanicMood[] = ['ember_dusk', 'caldera_day', 'crimson_eclipse', 'ash_storm'];
@@ -32,6 +35,7 @@ export const VolcanicDock = memo(function VolcanicDock({
   lightingMood,
   isPlaying,
   progressT,
+  totalLengthMeters,
   collapsed,
   onCameraModeChange,
   onLightingMoodChange,
@@ -151,7 +155,7 @@ export const VolcanicDock = memo(function VolcanicDock({
             />
 
             <span className="font-mono-tabular text-[11px] text-slate-300 whitespace-nowrap shrink-0">
-              {Math.round(progressT * 100)}% loop
+              {((progressT * totalLengthMeters) / 1000).toFixed(2)} / {(totalLengthMeters / 1000).toFixed(2)} km
             </span>
           </div>
         )}

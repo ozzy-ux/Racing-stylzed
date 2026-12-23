@@ -13,6 +13,15 @@ import {
   warpWonkyGeometry,
 } from './stylizedGeo';
 
+import {
+  getNearestVolcanicTrackInfo,
+  minVolcanicTrackHorizClearance,
+  sampleVolcanicTrackAt,
+  VOLCANIC_START_T,
+  VOLCANIC_TUNNEL_RANGE,
+  getVolcanicTrackMetadata,
+} from './volcanicTrackMath';
+
 export interface VolcanicAnchors {
   overviewPos: THREE.Vector3;
   overviewTarget: THREE.Vector3;
@@ -20,6 +29,8 @@ export interface VolcanicAnchors {
   foundryTarget: THREE.Vector3;
   lavaFallsPos: THREE.Vector3;
   lavaFallsTarget: THREE.Vector3;
+  overpassPos: THREE.Vector3;
+  overpassTarget: THREE.Vector3;
   archPos: THREE.Vector3;
   archTarget: THREE.Vector3;
   craterPos: THREE.Vector3;
@@ -131,42 +142,43 @@ export function getVolcanicHeight(x: number, z: number): number {
     volcanoH = Math.max(body + craterRim - craterDip + ridges - gullyMask * 22, peak2H) - 18;
   }
 
-  // --- 2. Grounded Basin Bench & Canyon Ring (future track corridor around the lava lake!) ---
-  // Smooth continuous terrain shelf hovering comfortably above y=0 lava lake
-  const benchCenter = 315;
-  const benchHalfW = 78;
+  // --- 2. Grounded Basin Bench & Canyon Ring (expanded to frame the ~3.55 km circuit cleanly) ---
+  const benchCenter = 365;
+  const benchHalfW = 105;
   const benchProfile = Math.exp(-Math.pow((rW - benchCenter) / benchHalfW, 2));
-  const benchRise = THREE.MathUtils.smoothstep(rW, 210, 260) * 32;
-  // Gentle banking undulations along the grounded ring road shelf
+  const benchRise = THREE.MathUtils.smoothstep(rW, 235, 295) * 32;
   const benchUndulate =
     (Math.sin(ang * 2 + 0.5) * 12 + Math.cos(ang * 3 - 0.8) * 7) *
-    THREE.MathUtils.smoothstep(rW, 220, 275) *
-    (1 - THREE.MathUtils.smoothstep(rW, 380, 480));
+    THREE.MathUtils.smoothstep(rW, 250, 315) *
+    (1 - THREE.MathUtils.smoothstep(rW, 470, 560));
 
-  // Cut two dramatic narrow lava channels slicing across the bench (bridged by colossal stone arches!)
-  const chanA = Math.exp(-Math.pow(Math.sin((ang - 0.25) * 0.5), 2) * 120); // East-SE lava channel
-  const chanB = Math.exp(-Math.pow(Math.sin((ang + 2.05) * 0.5), 2) * 110); // NW lava channel
-  const channelCut = Math.max(chanA, chanB) * THREE.MathUtils.smoothstep(rW, 200, 250) * (1 - THREE.MathUtils.smoothstep(rW, 390, 460)) * 38;
+  // Cut two dramatic narrow lava channels slicing under the viaducts
+  const chanA = Math.exp(-Math.pow(Math.sin((ang - 0.25) * 0.5), 2) * 110);
+  const chanB = Math.exp(-Math.pow(Math.sin((ang + 2.05) * 0.5), 2) * 100);
+  const channelCut =
+    Math.max(chanA, chanB) *
+    THREE.MathUtils.smoothstep(rW, 220, 270) *
+    (1 - THREE.MathUtils.smoothstep(rW, 460, 540)) *
+    42;
 
   // --- 3. Towering Jagged Outer Caldera Amphitheater Walls & Horizon Mountains ---
-  const wallStart = THREE.MathUtils.smoothstep(rW, 395, 580);
-  const wallMid = THREE.MathUtils.smoothstep(rW, 560, 880);
-  const wallFar = THREE.MathUtils.smoothstep(rW, 850, 1450);
+  const wallStart = THREE.MathUtils.smoothstep(rW, 495, 675);
+  const wallMid = THREE.MathUtils.smoothstep(rW, 660, 980);
+  const wallFar = THREE.MathUtils.smoothstep(rW, 950, 1580);
 
   const cragNoise = fbm2D(x * 0.0038 + 4.1, z * 0.0038 - 2.2, 3, 912);
   const terraceNoise = fbm2D(x * 0.009 - 1.7, z * 0.009 + 5.3, 2, 1309);
   const fineNoise = fbm2D(x * 0.022, z * 0.022, 2, 2041) - 0.5;
 
-  // Stepped geological strata terrace feel on the big cliffs
   const strataStep = Math.floor(cragNoise * 6) / 6;
   const blendedCrag = THREE.MathUtils.lerp(cragNoise, strataStep, 0.38);
 
   const outerRim =
-    wallStart * (68 + blendedCrag * 125) +
-    wallMid * (92 + terraceNoise * 85) +
-    wallFar * (45 + cragNoise * 130 - 38 * Math.sin(ang * 5));
+    wallStart * (72 + blendedCrag * 135) +
+    wallMid * (98 + terraceNoise * 92) +
+    wallFar * (50 + cragNoise * 138 - 38 * Math.sin(ang * 5));
 
-  // Small scattered volcanic rocky islets rising out of the lava lake between center & bench
+  // Small scattered volcanic rocky islets rising out of the lava lake between center & circuit
   const islet1 = Math.max(0, 1 - Math.hypot(x - 135, z - 85) / 52);
   const islet2 = Math.max(0, 1 - Math.hypot(x - 162, z + 112) / 48);
   const islet3 = Math.max(0, 1 - Math.hypot(x + 178, z - 125) / 58);
@@ -188,12 +200,25 @@ export function getVolcanicHeight(x: number, z: number): number {
     isletsH +
     fineNoise * (rW < 235 ? 3.5 : 8.5);
 
-  // Smooth the inner lava lake shore slightly so shoreline glows cleanly
-  if (rC > 155 && rW < 230 && isletsH < 4) {
+  // Keep inner lava lake shoreline cleanly glowing below the low causeway
+  if (rC > 160 && rW < 250 && isletsH < 4) {
     basinH = Math.min(basinH, -5 + fineNoise * 3);
   }
 
-  return Math.max(volcanoH, basinH);
+  let h = Math.max(volcanoH, basinH);
+
+  // --- 4. Smooth Roadbed Grading & Overpass Clearance Carving ---
+  const trackInfo = getNearestVolcanicTrackInfo(x, z);
+  if (trackInfo.horizDist < 62) {
+    // Carve terrain cleanly below the lowest nearby road deck (5.2m thick + margin)
+    const maxSafeY = trackInfo.lowestRoadY - 7.8;
+    if (h > maxSafeY) {
+      const blend = 1 - THREE.MathUtils.smoothstep(trackInfo.horizDist, 24, 62);
+      h = THREE.MathUtils.lerp(h, maxSafeY, blend);
+    }
+  }
+
+  return h;
 }
 
 // --- Custom GLSL Shaders ---
@@ -845,8 +870,8 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
 
   // --- 1. Continuous Grounded Caldera Terrain Mesh (radial amphitheater extending to r = 1650m) ---
   {
-    const segs = isMobile ? 110 : 148;
-    const size = 2850;
+    const segs = isMobile ? 120 : 164;
+    const size = 3400;
     const planeRaw = new THREE.PlaneGeometry(size, size, segs, segs);
     planeRaw.rotateX(-Math.PI * 0.5);
     const terrain = planeRaw.toNonIndexed();
@@ -929,7 +954,7 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
     lakeGeom.rotateX(-Math.PI * 0.5);
     // Subdivide gently via Ring-like grid plane so waves undulate smoothly across the whole basin
     lakeGeom.dispose();
-    const lakePlane = new THREE.PlaneGeometry(1760, 1760, 72, 72);
+    const lakePlane = new THREE.PlaneGeometry(2260, 2260, 76, 76);
     lakePlane.rotateX(-Math.PI * 0.5);
     disposables.push(lakePlane);
     const lavaLake = new THREE.Mesh(lakePlane, lavaLakeMat);
@@ -947,55 +972,329 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
     group.add(craterPool);
   }
 
-  // --- 3. Hero Central Obsidian Forge Citadel & Counter-Rotating Molten Bronze Rings ---
-  const forgeRingsGroup = new THREE.Group();
+  // --- 3. Hero Volcano Summit: Serrated Basalt Crown, Forged-Iron Crucible Rig & Magma Geyser ---
+  const geyserMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uGlow: { value: 1.35 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying float vY;
+      uniform float uTime;
+      void main() {
+        vUv = uv;
+        vY = uv.y;
+        vec3 p = position;
+        float surge = sin(uTime * 5.2 - uv.y * 8.0) * 0.10 + sin(uTime * 9.0 + uv.y * 14.0) * 0.04;
+        float taper = 0.72 + 0.55 * sin(uv.y * 3.14159);
+        p.xz *= 1.0 + surge * taper;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vY;
+      uniform float uTime;
+      uniform float uGlow;
+      void main() {
+        float flow = fract(vUv.y * 2.2 - uTime * 1.45);
+        float streaks = 0.5 + 0.5 * sin(vUv.x * 25.1327 + uTime * 1.8 - vUv.y * 10.0);
+        float veins = smoothstep(0.28, 0.85, streaks) * 0.55 + 0.45;
+        vec3 colBot = vec3(1.0, 0.94, 0.62);
+        vec3 colMid = vec3(1.0, 0.42, 0.08);
+        vec3 colTop = vec3(0.75, 0.14, 0.06);
+        vec3 col = mix(colBot, colMid, smoothstep(0.0, 0.58, vY));
+        col = mix(col, colTop, smoothstep(0.55, 1.0, vY));
+        col *= (0.78 + 0.42 * flow) * veins * uGlow;
+        float fadeEnds = smoothstep(0.0, 0.14, vY) * smoothstep(1.0, 0.76, vY);
+        float alpha = clamp(fadeEnds * (0.62 + 0.34 * veins), 0.0, 0.92);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  materials.push(geyserMat);
+  const geyserGroup = new THREE.Group();
   {
     const fx = VOLCANO_CENTER.x;
     const fz = VOLCANO_CENTER.z;
-    const rimY = getVolcanicHeight(fx + 38, fz + 24);
+    const rimRng = createSeededRandom(7705);
 
-    // Soaring giant crooked solar-amber obsidian spire hovering above the volcano crater
-    const spireMat = new THREE.Matrix4().makeTranslation(fx + 2, 198, fz - 4);
-    const obTop = buildStylizedCrystalSpireGeom(10.5, 58, 6, MAGMA_CRYSTAL_PALETTES[0], 7701, 0.08, -0.05);
-    pushGeom(collectors.glow, obTop, spireMat, collectors.outline, 0.72);
-    const obBot = buildStylizedCrystalSpireGeom(8.5, 28, 6, MAGMA_CRYSTAL_PALETTES[2], 7702, -0.06, 0.04);
-    obBot.rotateX(Math.PI);
-    pushGeom(collectors.glow, obBot, spireMat, collectors.outline, 0.58);
+    // Helper for adding crisp forged-iron box/beam elements anchored in crater space
+    const addIronBeam = (
+      a: THREE.Vector3,
+      b: THREE.Vector3,
+      thickness: number,
+      cBot = 0x1c1724,
+      cMid = 0x382c38,
+      cTop = 0x6b4b3d,
+      seed = 7710,
+      withOutline = false
+    ) => {
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length();
+      if (len < 0.01) return;
+      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+      const q = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        dir.normalize()
+      );
+      const raw = new THREE.BoxGeometry(thickness, len, thickness, 1, 2, 1);
+      applyVertexGradient(raw, cBot, cMid, cTop, { seed, directionalWarmth: 0.12 });
+      const m = new THREE.Matrix4().compose(mid, q, new THREE.Vector3(1, 1, 1));
+      pushGeom(collectors.solid, raw, m, withOutline ? collectors.outline : undefined, withOutline ? 0.36 : 0);
+    };
 
-    // Counter-rotating ancient forged bronze & molten-gold furnace halo rings circling the crater!
-    forgeRingsGroup.position.set(fx, 206, fz);
+    // 1. Seven jagged outward-flared basalt caldera fangs crowning the crater rim (gap on SE for hero view)
+    const fangAngles = [-2.55, -1.85, -1.12, -0.36, 1.38, 2.02, 2.75];
+    fangAngles.forEach((ang, idx) => {
+      const dist = range(rimRng, 37, 44);
+      const px = fx + Math.cos(ang) * dist;
+      const pz = fz + Math.sin(ang) * dist;
+      const baseH = getVolcanicHeight(px, pz);
+      const fangH = idx % 2 === 0 ? range(rimRng, 52, 68) : range(rimRng, 36, 48);
+      const rBase = range(rimRng, 12.5, 17.5);
+      const fRaw = new THREE.CylinderGeometry(rBase * 0.22, rBase, fangH, 6, 3);
+      fRaw.translate(0, fangH * 0.5, 0);
+      const fang = warpWonkyGeometry(fRaw, {
+        seed: 7720 + idx * 19,
+        leanX: Math.cos(ang) * range(rimRng, 0.16, 0.32),
+        leanZ: Math.sin(ang) * range(rimRng, 0.16, 0.32),
+        bowX: range(rimRng, -2.5, 2.5),
+        jitter: 1.8,
+        jitterFreq: 0.09,
+        pinBottom: true,
+      });
+      fRaw.dispose();
+      // Scorched molten-amber base reflecting the boiling crater pool up into plum-charcoal rock tips
+      applyVertexGradient(fang, 0x5c2618, 0x332436, 0x6b5356, {
+        seed: 7725 + idx,
+        directionalWarmth: 0.14,
+      });
+      const fm = new THREE.Matrix4()
+        .makeTranslation(px, Math.min(156, baseH - 18), pz)
+        .multiply(new THREE.Matrix4().makeRotationY(ang * 0.7 + idx));
+      pushGeom(collectors.solid, fang, fm, collectors.outline, 0.55);
 
-    const ringAGeom = new THREE.TorusGeometry(46, 2.8, 6, 30);
-    const ringAW = warpWonkyGeometry(ringAGeom, { seed: 7710, jitter: 0.9, pinBottom: false });
-    ringAGeom.dispose();
-    applyVertexGradient(ringAW, 0x5c2f18, 0xd47d2a, 0xffd97d, { seed: 7711 });
-    disposables.push(ringAW);
-    const ringA = new THREE.Mesh(ringAW, glowMat);
-    ringA.scale.set(1.12, 0.92, 1.0);
-    ringA.rotation.x = 0.48;
+      // Glowing magma fissure strip embedded along the inner-facing slope of major fangs
+      if (idx % 2 === 0) {
+        const crackRaw = new THREE.BoxGeometry(1.6, fangH * 0.42, 1.6);
+        applyVertexGradient(crackRaw, 0xffd166, 0xff5a1f, 0x8f1a0b, { seed: 7730 + idx });
+        const cm = new THREE.Matrix4()
+          .makeTranslation(
+            px - Math.cos(ang) * rBase * 0.42,
+            174 + fangH * 0.12,
+            pz - Math.sin(ang) * rBase * 0.42
+          )
+          .multiply(new THREE.Matrix4().makeRotationY(-ang))
+          .multiply(new THREE.Matrix4().makeRotationZ(0.24));
+        pushGeom(collectors.glow, crackRaw, cm);
+      }
+    });
 
-    const ringBGeom = new THREE.TorusGeometry(62, 1.9, 6, 34);
-    const ringBW = warpWonkyGeometry(ringBGeom, { seed: 7712, jitter: 0.75, pinBottom: false });
-    ringBGeom.dispose();
-    applyVertexGradient(ringBW, 0x8f1a0b, 0xff5a1f, 0xffc86b, { seed: 7713 });
-    disposables.push(ringBW);
-    const ringB = new THREE.Mesh(ringBW, glowMat);
-    ringB.scale.set(0.95, 1.08, 1.0);
-    ringB.rotation.z = -0.36;
+    // 2. Massive Forged-Iron Crucible Extractor Rig spanning solidly across the crater rim
+    const deckY = 208;
+    const deckHalf = 22;
+    const legAngles = [0.68, 2.46, -2.46, -0.68];
+    const footPts: THREE.Vector3[] = [];
+    const topPts: THREE.Vector3[] = [];
 
-    forgeRingsGroup.add(ringA, ringB);
-    group.add(forgeRingsGroup);
+    legAngles.forEach((ang, idx) => {
+      const fR = 42;
+      const fxP = fx + Math.cos(ang) * fR;
+      const fzP = fz + Math.sin(ang) * fR;
+      const footBase = new THREE.Vector3(fxP, Math.min(152, getVolcanicHeight(fxP, fzP) - 18), fzP);
+      const tP = new THREE.Vector3(
+        fx + Math.cos(ang) * (deckHalf * 1.18),
+        deckY,
+        fz + Math.sin(ang) * (deckHalf * 1.18)
+      );
+      footPts.push(footBase);
+      topPts.push(tP);
 
-    // Crown Observatory / Forge Keep perched asymmetrically right on the crater shoulder!
-    const keepMat = new THREE.Matrix4()
-      .makeTranslation(fx + 38, rimY - 12, fz + 24)
-      .multiply(new THREE.Matrix4().makeRotationY(0.55));
-    stampFoundryTower(collectors, keepMat, 1.65, 7720, true);
+      // Anchor plinth deeply embedded into crater rim rock
+      const plinthRaw = new THREE.BoxGeometry(12, 18, 12);
+      applyVertexGradient(plinthRaw, 0x221a28, 0x3b2c3b, 0x6b4b42, { seed: 7740 + idx });
+      pushGeom(
+        collectors.solid,
+        plinthRaw,
+        new THREE.Matrix4()
+          .makeTranslation(fxP, footBase.y + 12, fzP)
+          .multiply(new THREE.Matrix4().makeRotationY(-ang)),
+        collectors.outline,
+        0.38
+      );
 
-    const keepMat2 = new THREE.Matrix4()
-      .makeTranslation(fx - 46, getVolcanicHeight(fx - 46, fz - 18) - 10, fz - 18)
-      .multiply(new THREE.Matrix4().makeRotationY(-1.2));
-    stampFoundryTower(collectors, keepMat2, 1.32, 7740, true);
+      // Double heavy inclined A-frame stanchions per corner
+      const perpX = -Math.sin(ang) * 4.2;
+      const perpZ = Math.cos(ang) * 4.2;
+      addIronBeam(
+        new THREE.Vector3(footBase.x + perpX, footBase.y + 16, footBase.z + perpZ),
+        new THREE.Vector3(tP.x + perpX * 0.45, deckY, tP.z + perpZ * 0.45),
+        2.8,
+        0x1e1824,
+        0x3b2d38,
+        0x7a5038,
+        7750 + idx,
+        true
+      );
+      addIronBeam(
+        new THREE.Vector3(footBase.x - perpX, footBase.y + 16, footBase.z - perpZ),
+        new THREE.Vector3(tP.x - perpX * 0.45, deckY, tP.z - perpZ * 0.45),
+        2.8,
+        0x1e1824,
+        0x3b2d38,
+        0x7a5038,
+        7755 + idx,
+        true
+      );
+      // Mid-leg cross tie
+      const mA = new THREE.Vector3(footBase.x + perpX, footBase.y + 16, footBase.z + perpZ).lerp(
+        new THREE.Vector3(tP.x + perpX * 0.45, deckY, tP.z + perpZ * 0.45),
+        0.5
+      );
+      const mB = new THREE.Vector3(footBase.x - perpX, footBase.y + 16, footBase.z - perpZ).lerp(
+        new THREE.Vector3(tP.x - perpX * 0.45, deckY, tP.z - perpZ * 0.45),
+        0.5
+      );
+      addIronBeam(mA, mB, 1.8, 0x261d2b, 0x5c3a2c, 0x996038, 7760 + idx);
+    });
+
+    // Heavy horizontal truss girder ring linking the 4 A-frame leg tops
+    for (let i = 0; i < 4; i++) {
+      const a = topPts[i];
+      const b = topPts[(i + 1) % 4];
+      addIronBeam(a, b, 3.6, 0x221928, 0x45313b, 0x8a583d, 7770 + i, true);
+      addIronBeam(
+        new THREE.Vector3(a.x, a.y + 6.5, a.z),
+        new THREE.Vector3(b.x, b.y + 6.5, b.z),
+        2.4,
+        0x221928,
+        0x4a343b,
+        0x99603b,
+        7775 + i
+      );
+      // Diagonal truss web bars
+      const midTop = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+      addIronBeam(a, new THREE.Vector3(midTop.x, midTop.y + 6.5, midTop.z), 1.4, 0x261c28, 0x613c2c, 0x995e36, 7780 + i);
+      addIronBeam(b, new THREE.Vector3(midTop.x, midTop.y + 6.5, midTop.z), 1.4, 0x261c28, 0x613c2c, 0x995e36, 7785 + i);
+    }
+
+    // Thick octagonal steel manifold deck slab
+    const deckRaw = new THREE.CylinderGeometry(deckHalf * 0.96, deckHalf * 1.04, 5.2, 8, 1);
+    applyVertexGradient(deckRaw, 0x211926, 0x47333d, 0x80513c, { seed: 7790 });
+    pushGeom(
+      collectors.solid,
+      deckRaw,
+      new THREE.Matrix4().makeTranslation(fx, deckY + 2.5, fz),
+      collectors.outline,
+      0.42
+    );
+
+    // Suspended central Forged-Iron Crucible Furnace Cauldron hanging over the boiling magma pool
+    const cauldronY = 188;
+    const cauldRaw = new THREE.CylinderGeometry(16.5, 11.2, 18, 8, 2);
+    applyVertexGradient(cauldRaw, 0x26161c, 0x4a292b, 0x8c4a2e, { seed: 7795 });
+    pushGeom(
+      collectors.solid,
+      cauldRaw,
+      new THREE.Matrix4().makeTranslation(fx, cauldronY, fz),
+      collectors.outline,
+      0.48
+    );
+    // Heavy copper containment bands around crucible
+    for (const by of [cauldronY - 4.5, cauldronY + 4.5]) {
+      const bandRaw = new THREE.CylinderGeometry(by > cauldronY ? 16.0 : 13.8, by > cauldronY ? 15.6 : 13.2, 2.2, 8, 1);
+      applyVertexGradient(bandRaw, 0x5c2e16, 0x9c5228, 0xd98a45, { seed: 7797 + Math.round(by) });
+      pushGeom(collectors.solid, bandRaw, new THREE.Matrix4().makeTranslation(fx, by, fz));
+    }
+    // Blazing molten slag overflow vents around crucible waist
+    for (let i = 0; i < 8; i++) {
+      const va = (i / 8) * Math.PI * 2;
+      const ventRaw = new THREE.BoxGeometry(3.2, 5.2, 2.2);
+      applyVertexGradient(ventRaw, 0xff3b00, 0xffa624, 0xfff5b0, { seed: 7800 + i });
+      const vm = new THREE.Matrix4()
+        .makeTranslation(fx + Math.cos(va) * 14.3, cauldronY + 0.5, fz + Math.sin(va) * 14.3)
+        .multiply(new THREE.Matrix4().makeRotationY(-va + Math.PI * 0.5));
+      pushGeom(collectors.glow, ventRaw, vm);
+    }
+    // 4 heavy vertical forged-iron hanger chains suspending cauldron from overhead girder deck
+    for (let i = 0; i < 4; i++) {
+      const ang = legAngles[i];
+      addIronBeam(
+        new THREE.Vector3(fx + Math.cos(ang) * 15, deckY, fz + Math.sin(ang) * 15),
+        new THREE.Vector3(fx + Math.cos(ang) * 14.8, cauldronY + 8, fz + Math.sin(ang) * 14.8),
+        2.0,
+        0x1d1621,
+        0x473330,
+        0x8a5230,
+        7810 + i
+      );
+    }
+
+    // 3 tall industrial riveted foundry smokestacks rising off-center from the rig
+    const stackSpecs = [
+      { ox: -10.5, oz: -8.5, rTop: 3.4, rBot: 4.8, h: 52 },
+      { ox: 11.2, oz: -6.5, rTop: 2.8, rBot: 4.1, h: 42 },
+      { ox: 3.5, oz: 11.5, rTop: 2.6, rBot: 3.8, h: 35 },
+    ];
+    stackSpecs.forEach((st, idx) => {
+      const sRaw = new THREE.CylinderGeometry(st.rTop, st.rBot, st.h, 8, 2);
+      sRaw.translate(0, st.h * 0.5, 0);
+      applyVertexGradient(sRaw, 0x211926, 0x453138, 0x734d3e, { seed: 7820 + idx });
+      pushGeom(
+        collectors.solid,
+        sRaw,
+        new THREE.Matrix4().makeTranslation(fx + st.ox, deckY + 4.0, fz + st.oz),
+        collectors.outline,
+        0.38
+      );
+      // Glowing ember crown rim atop each smokestack
+      const rimGlowRaw = new THREE.CylinderGeometry(st.rTop * 1.18, st.rTop * 1.02, 2.8, 8, 1);
+      applyVertexGradient(rimGlowRaw, 0x9c280e, 0xff6d1f, 0xffdb7a, { seed: 7825 + idx });
+      pushGeom(
+        collectors.glow,
+        rimGlowRaw,
+        new THREE.Matrix4().makeTranslation(fx + st.ox, deckY + 4.0 + st.h, fz + st.oz)
+      );
+      // Iron guy-collar rings
+      for (const f of [0.35, 0.72]) {
+        const cr = new THREE.CylinderGeometry(st.rBot + 0.5, st.rBot + 0.5, 1.5, 8, 1);
+        applyVertexGradient(cr, 0x5c2e16, 0xa1582b, 0xd48a45, { seed: 7830 + idx });
+        pushGeom(
+          collectors.solid,
+          cr,
+          new THREE.Matrix4().makeTranslation(fx + st.ox, deckY + 4.0 + st.h * f, fz + st.oz)
+        );
+      }
+    });
+
+    // Pulsing animated magma geyser column erupting straight from boiling crater pool into crucible
+    geyserGroup.position.set(fx, 164, fz);
+    const outerGeyserGeo = new THREE.CylinderGeometry(9.8, 13.5, 36, 16, 8, true);
+    outerGeyserGeo.translate(0, 17, 0);
+    disposables.push(outerGeyserGeo);
+    const outerGeyser = new THREE.Mesh(outerGeyserGeo, geyserMat);
+
+    const innerGeyserGeo = new THREE.CylinderGeometry(5.2, 7.6, 38, 12, 8, true);
+    innerGeyserGeo.translate(0, 17, 0);
+    disposables.push(innerGeyserGeo);
+    const innerGeyser = new THREE.Mesh(innerGeyserGeo, geyserMat);
+    innerGeyser.rotation.y = Math.PI * 0.5;
+
+    // Towering faint heat beacon column rising subtly out through the central smokestack gap
+    const plumeBeamGeo = new THREE.CylinderGeometry(16, 9, 95, 12, 4, true);
+    plumeBeamGeo.translate(0, 96, 0);
+    disposables.push(plumeBeamGeo);
+    const plumeBeam = new THREE.Mesh(plumeBeamGeo, geyserMat);
+    geyserGroup.add(outerGeyser, innerGeyser, plumeBeam);
+    group.add(geyserGroup);
   }
 
   // --- 4. Six Dramatic Curved Lava Waterfalls Plunging Into the Molten Lake ---
@@ -1009,13 +1308,13 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
     drop: number;
     bulge: number;
   }> = [
-    // Twin Hero Outer Cliff Lava Cascades (East-Northeast framing!)
-    { x: 382, y: 112, z: -138, dirX: -0.92, dirZ: 0.39, width: 26, drop: 118, bulge: 22 },
-    { x: 368, y: 98, z: -182, dirX: -0.88, dirZ: 0.47, width: 19, drop: 104, bulge: 18 },
+    // Twin Hero Outer Cliff Lava Cascades (East-Northeast framing behind the loop!)
+    { x: 545, y: 122, z: -265, dirX: -0.90, dirZ: 0.43, width: 28, drop: 128, bulge: 22 },
+    { x: 520, y: 112, z: -330, dirX: -0.84, dirZ: 0.54, width: 22, drop: 118, bulge: 19 },
     // South-West High Crater Cascade
-    { x: -348, y: 118, z: 220, dirX: 0.80, dirZ: -0.60, width: 24, drop: 124, bulge: 20 },
+    { x: -495, y: 124, z: 265, dirX: 0.80, dirZ: -0.60, width: 26, drop: 130, bulge: 20 },
     // North Rim Twin Magma Falls
-    { x: -95, y: 126, z: -435, dirX: 0.16, dirZ: 0.98, width: 28, drop: 132, bulge: 24 },
+    { x: -95, y: 132, z: -565, dirX: 0.16, dirZ: 0.98, width: 30, drop: 138, bulge: 24 },
     // Central Volcano Flank Magma Spills (flowing straight out of summit gullies!)
     { x: VOLCANO_CENTER.x + 88, y: 114, z: VOLCANO_CENTER.z + 68, dirX: 0.78, dirZ: 0.62, width: 20, drop: 120, bulge: 19 },
     { x: VOLCANO_CENTER.x - 86, y: 108, z: VOLCANO_CENTER.z + 74, dirX: -0.76, dirZ: 0.65, width: 18, drop: 114, bulge: 17 },
@@ -1073,162 +1372,30 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
     splashRings.push({ mesh: ring, phase: idx * 1.1, baseScale: bScale });
   });
 
-  // --- 5. Hero Iron Maw Foundry Gate (South-East Grounded Canyon Entry Landmark!) ---
-  const gateCenter = { x: 185, z: 225 };
-  const gateGroundY = getVolcanicHeight(gateCenter.x, gateCenter.z);
-  const gateDirAngle = Math.atan2(-gateCenter.z, -gateCenter.x) + Math.PI * 0.5;
-  const gateM = new THREE.Matrix4()
-    .makeTranslation(gateCenter.x, Math.max(16, gateGroundY) - 2, gateCenter.z)
-    .multiply(new THREE.Matrix4().makeRotationY(gateDirAngle));
-  {
-    const halfGate = 27;
-    // Left tall crooked obsidian fortress tower + copper spire
-    const lTowerM = new THREE.Matrix4().copy(gateM).multiply(new THREE.Matrix4().makeTranslation(-halfGate, -8, 0));
-    stampFoundryTower(collectors, lTowerM, 1.48, 8101, true);
+  // --- 5. Foundry Gate & Magma Cavern Rib Arches now live directly along the 3.55 km road spline! ---
+  const gateFrame = sampleVolcanicTrackAt(VOLCANIC_START_T);
+  const gateCenter = { x: gateFrame.position.x, z: gateFrame.position.z };
+  const gateGroundY = gateFrame.position.y;
+  const meta = getVolcanicTrackMetadata();
+  const archLandmark = meta.landmarks.find((l) => l.id === 'arch') ?? meta.landmarks[0];
+  const archFrame = sampleVolcanicTrackAt(archLandmark.t);
+  const overpassLandmark = meta.landmarks.find((l) => l.id === 'overpass') ?? meta.landmarks[0];
+  const overpassFrame = sampleVolcanicTrackAt(overpassLandmark.t);
+  const fallsLandmark = meta.landmarks.find((l) => l.id === 'lava_falls') ?? meta.landmarks[0];
+  const fallsFrame = sampleVolcanicTrackAt(fallsLandmark.t);
+  const archAnchorPos = new THREE.Vector3(archFrame.position.x, archFrame.position.y, archFrame.position.z);
 
-    // Right stouter crooked smelter tower
-    const rTowerM = new THREE.Matrix4().copy(gateM).multiply(new THREE.Matrix4().makeTranslation(halfGate + 2, -8, 1.5));
-    stampFoundryTower(collectors, rTowerM, 1.24, 8121, true);
-
-    // Bowed massive iron-and-basalt gate arch linking both towers
-    const archCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-halfGate + 2, 24, 0),
-      new THREE.Vector3(-halfGate * 0.38, 32, 0),
-      new THREE.Vector3(halfGate * 0.32, 31.2, 0),
-      new THREE.Vector3(halfGate + 1, 22.8, 0),
-    ]);
-    const beamGeom = new THREE.TubeGeometry(archCurve, 20, 3.6, 6, false);
-    const bPos = beamGeom.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < bPos.count; i++) {
-      bPos.setZ(i, bPos.getZ(i) * 1.65);
-    }
-    bPos.needsUpdate = true;
-    beamGeom.computeVertexNormals();
-    applyVertexGradient(beamGeom, 0x3b2626, 0x8f4e32, 0xd48a48, { seed: 8140, directionalWarmth: 0.14 });
-    pushGeom(collectors.solid, beamGeom, gateM, collectors.outline, 0.45);
-
-    // Giant glowing molten keystone crystal crowning the Foundry Gate!
-    const keySpire = buildStylizedCrystalSpireGeom(4.2, 18.5, 6, MAGMA_CRYSTAL_PALETTES[0], 8145, 0.08, -0.06);
-    pushGeom(collectors.glow, keySpire, new THREE.Matrix4().copy(gateM).multiply(new THREE.Matrix4().makeTranslation(-1.0, 32.2, 0)), collectors.outline, 0.45);
-
-    // Hanging glowing molten forge lanterns under the gate beam
-    for (let i = 0; i < 5; i++) {
-      const u = 0.18 + (i / 4) * 0.64;
-      const p = archCurve.getPoint(u);
-      const chainRaw = new THREE.CylinderGeometry(0.32, 0.32, 5.2, 4, 1);
-      applySolidVertexColor(chainRaw, 0x2a1f28, 0.05, 8150 + i);
-      pushGeom(collectors.solid, chainRaw, new THREE.Matrix4().copy(gateM).multiply(new THREE.Matrix4().makeTranslation(p.x, p.y - 3.6, 3.8)));
-
-      const orbRaw = new THREE.OctahedronGeometry(2.1, 0);
-      applyVertexGradient(orbRaw, 0xff3b00, 0xffa624, 0xfff8bf, { seed: 8160 + i });
-      pushGeom(collectors.glow, orbRaw, new THREE.Matrix4().copy(gateM).multiply(new THREE.Matrix4().makeTranslation(p.x, p.y - 6.8, 3.8)));
-    }
-  }
-
-  // --- 6. Jagged Magma Cavern Rib Arches (North-West Canyon Corridor — volcanic Crystal Arch!) ---
-  const archAnchorPos = new THREE.Vector3(-278, 0, -148);
-  archAnchorPos.y = Math.max(20, getVolcanicHeight(archAnchorPos.x, archAnchorPos.z));
-  {
-    const ribCount = 9;
-    const baseAngle = Math.atan2(archAnchorPos.z - VOLCANO_CENTER.z, archAnchorPos.x - VOLCANO_CENTER.x);
-    for (let i = 0; i < ribCount; i++) {
-      const frac = i / (ribCount - 1) - 0.5;
-      const a = baseAngle + frac * 0.62;
-      const r = 305 + Math.sin(frac * Math.PI) * 14;
-      const rx = VOLCANO_CENTER.x + Math.cos(a) * r;
-      const rz = VOLCANO_CENTER.z + Math.sin(a) * r;
-      const ry = Math.max(16, getVolcanicHeight(rx, rz));
-      const fm = new THREE.Matrix4()
-        .makeTranslation(rx, ry - 4, rz)
-        .multiply(new THREE.Matrix4().makeRotationY(-a));
-      const alt = i % 2 === 0 ? 1 : -1;
-      const span = 30;
-      const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-span, -12, 0),
-        new THREE.Vector3(-span * 1.04, 18 + alt * 3, alt * 1.5),
-        new THREE.Vector3(-span * 0.42 + alt * 3.5, 36, 0),
-        new THREE.Vector3(alt * 2.5, 42 + (i % 3) * 2.2, -alt * 1.2),
-        new THREE.Vector3(span * 0.44 + alt * 2.2, 34 - alt * 2, 0),
-        new THREE.Vector3(span * 1.05, 16 - alt * 3, -alt * 1.5),
-        new THREE.Vector3(span, -12, 0),
-      ]);
-      const ribGeom = new THREE.TubeGeometry(curve, 18, 3.6, 5, false);
-      const warpedRib = warpWonkyGeometry(ribGeom, { seed: 8400 + i * 17, jitter: 1.4, jitterFreq: 0.12, pinBottom: false });
-      ribGeom.dispose();
-      applyVertexGradient(warpedRib, 0x261f33, 0x4b3545, 0x855246, { seed: 8401 + i, directionalWarmth: 0.14 });
-      pushGeom(collectors.solid, warpedRib, fm, collectors.outline, 0.52);
-
-      // Hanging glowing obsidian/magma crystal spikes lining the inner vault!
-      const pal = MAGMA_CRYSTAL_PALETTES[i % MAGMA_CRYSTAL_PALETTES.length];
-      for (const u of [0.26, 0.5, 0.74]) {
-        const pt = curve.getPoint(u);
-        const shard = buildStylizedCrystalSpireGeom(1.9, u === 0.5 ? 10.5 : 7.8, 5, pal, 8450 + i * 13 + Math.round(u * 10), (u - 0.5) * 0.45, 0.08);
-        shard.rotateX(Math.PI);
-        const sm = new THREE.Matrix4()
-          .copy(fm)
-          .multiply(new THREE.Matrix4().makeTranslation(pt.x, pt.y - 2.0, pt.z))
-          .multiply(new THREE.Matrix4().makeRotationZ((0.5 - u) * 0.75));
-        pushGeom(collectors.glow, shard, sm);
-      }
-    }
-  }
-
-  // --- 7. Broken Colossal Stone Arch Bridges Spanning the Molten Lake ---
-  const bridgePairs: Array<[THREE.Vector3, THREE.Vector3, boolean]> = [
-    [new THREE.Vector3(165, 36, 185), new THREE.Vector3(78, 52, 42), false],
-    [new THREE.Vector3(-255, 34, 155), new THREE.Vector3(-118, 48, 45), true], // dramatic broken bridge gap!
-    [new THREE.Vector3(215, 32, -165), new THREE.Vector3(85, 52, -98), true],
-  ];
-  bridgePairs.forEach(([pA, pB, isBroken], idx) => {
-    const dir = pB.clone().sub(pA);
-    const dist = dir.length();
-    const rotY = Math.atan2(-dir.z, dir.x);
-    const segs = 9;
-    for (let i = 0; i < segs; i++) {
-      const f = (i + 0.5) / segs;
-      if (isBroken && f > 0.44 && f < 0.62) continue;
-      const px = THREE.MathUtils.lerp(pA.x, pB.x, f);
-      const pz = THREE.MathUtils.lerp(pA.z, pB.z, f);
-      const archLift = Math.sin(f * Math.PI) * 20;
-      const py = THREE.MathUtils.lerp(pA.y, pB.y, f) + archLift;
-
-      const blkRaw = new THREE.BoxGeometry((dist / segs) * 0.94, 5.5, 16.5, 1, 1, 1);
-      const blk = warpWonkyGeometry(blkRaw, {
-        seed: 8700 + idx * 50 + i * 7,
-        slantY: isBroken ? range(rng, -0.14, 0.14) : 0,
-        jitter: 0.9,
-        pinBottom: false,
-      });
-      blkRaw.dispose();
-      applyVertexGradient(blk, 0x2a2033, 0x523b47, 0x946452, { seed: 8701 + i });
-      const bm = new THREE.Matrix4()
-        .makeTranslation(px, py, pz)
-        .multiply(new THREE.Matrix4().makeRotationY(rotY));
-      pushGeom(collectors.solid, blk, bm, collectors.outline, 0.42);
-
-      // Thick stone piers plunging straight down into the glowing lava lake!
-      if (i % 2 === 1) {
-        const pierH = py + 12;
-        const pRaw = new THREE.CylinderGeometry(4.2, 6.2, pierH, 6, 2);
-        const pier = warpWonkyGeometry(pRaw, { seed: 8750 + i, jitter: 0.75, pinBottom: false });
-        pRaw.dispose();
-        applyVertexGradient(pier, 0x8f2814, 0x3b2c3d, 0x6b4e4c, { seed: 8751 + i });
-        const pm = new THREE.Matrix4().makeTranslation(px, py - pierH * 0.5 - 1.5, pz);
-        pushGeom(collectors.solid, pier, pm);
-      }
-    }
-  });
-
-  // --- 8. Grounded Foundry Watchtowers Perched on Canyon Cliffs ---
+  // --- 6. Grounded Foundry Watchtowers Perched on Canyon Cliffs (strictly clear of the road!) ---
   const towerSpots = [
-    { x: 265, z: 45, s: 1.05 },
-    { x: 255, z: -215, s: 1.15 },
-    { x: -12, z: -385, s: 1.25 },
-    { x: -335, z: 120, s: 1.18 },
-    { x: -155, z: 270, s: 1.08 },
+    { x: 240, z: 65, s: 1.05 },
+    { x: 280, z: -260, s: 1.15 },
+    { x: -12, z: -535, s: 1.28 },
+    { x: -505, z: 145, s: 1.18 },
+    { x: -155, z: 425, s: 1.12 },
     { x: 135, z: 85, s: 0.95 }, // perched right on a lava lake rocky islet!
   ];
   towerSpots.forEach((ts, idx) => {
+    if (minVolcanicTrackHorizClearance(ts.x, ts.z) < 42) return;
     const ty = getVolcanicHeight(ts.x, ts.z);
     if (ty < 8) return;
     const tm = new THREE.Matrix4()
@@ -1237,58 +1404,60 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
     stampFoundryTower(collectors, tm, ts.s, 8800 + idx * 31, idx < 4);
   });
 
-  // --- 9. Giant's Causeway Hexagonal Basalt Column Clusters (Hero + Mid-ground!) ---
+  // --- 7. Giant's Causeway Hexagonal Basalt Column Clusters (Hero + Mid-ground, clear of road!) ---
   const heroBasaltSpots = [
     { x: 162, z: -112, s: 1.55 },
     { x: -178, z: 125, s: 1.48 },
-    { x: 315, z: -85, s: 1.65 },
-    { x: 325, z: 155, s: 1.38 },
-    { x: -315, z: -280, s: 1.72 },
-    { x: -385, z: -18, s: 1.52 },
-    { x: -85, z: 295, s: 1.45 },
+    { x: 245, z: 155, s: 1.38 },
+    { x: -495, z: -280, s: 1.72 },
+    { x: -535, z: -18, s: 1.52 },
+    { x: -85, z: 445, s: 1.45 },
     { x: -55, z: 155, s: 1.32 },
   ];
   heroBasaltSpots.forEach((bs, idx) => {
+    if (minVolcanicTrackHorizClearance(bs.x, bs.z) < 34) return;
     const by = Math.max(-4, getVolcanicHeight(bs.x, bs.z));
     const bm = new THREE.Matrix4().makeTranslation(bs.x, by, bs.z);
     stampBasaltCluster(collectors, bm, bs.s, 7, 9100 + idx * 43, true, by < 24);
   });
 
-  // Scattered mid-ground basalt clusters ringing the shores and cliff benches
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2 + range(rng, -0.1, 0.1);
-    const r = i % 3 === 0 ? range(rng, 185, 240) : range(rng, 370, 500);
+  // Scattered mid-ground basalt clusters ringing the shores and outer canyon walls
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2 + range(rng, -0.1, 0.1);
+    const r = i % 3 === 0 ? range(rng, 185, 255) : range(rng, 495, 650);
     const bx = VOLCANO_CENTER.x + Math.cos(a) * r;
     const bz = VOLCANO_CENTER.z + Math.sin(a) * r;
+    if (minVolcanicTrackHorizClearance(bx, bz) < 30) continue;
     const by = getVolcanicHeight(bx, bz);
     if (by < -6) continue;
     const bm = new THREE.Matrix4().makeTranslation(bx, by, bz);
-    stampBasaltCluster(collectors, bm, range(rng, 0.85, 1.45), 5, 9300 + i * 29, false, by < 16);
+    stampBasaltCluster(collectors, bm, range(rng, 0.85, 1.5), 5, 9300 + i * 29, false, by < 16);
   }
 
-  // --- 10. Vibrant Ember & Obsidian Crystal Clusters (Crimson, Amber, Gold, Amethyst & Sulfur Teal!) ---
-  for (let i = 0; i < 38; i++) {
+  // --- 8. Vibrant Ember & Obsidian Crystal Clusters (clear of road!) ---
+  for (let i = 0; i < 48; i++) {
     const a = rng() * Math.PI * 2;
-    const r = i < 12 ? range(rng, 175, 245) : range(rng, 280, 480);
+    const r = i < 14 ? range(rng, 175, 260) : range(rng, 320, 610);
     const cx = VOLCANO_CENTER.x + Math.cos(a) * r;
     const cz = VOLCANO_CENTER.z + Math.sin(a) * r;
+    if (minVolcanicTrackHorizClearance(cx, cz) < 26) continue;
     const cy = getVolcanicHeight(cx, cz);
     if (cy < 4) continue;
     const cm = new THREE.Matrix4().makeTranslation(cx, cy - 1, cz);
-    const palIdx = i % 5; // includes sulfur-teal contrast spikes!
+    const palIdx = i % 5;
     stampEmberCrystals(collectors, cm, palIdx, range(rng, 12, 26), 4, 9500 + i * 19, false, i < 10);
   }
 
-  // --- 11. Gnarled Charred Ash-Trees with Warm Ember Foliage Puffs ---
-  for (let i = 0; i < 42; i++) {
+  // --- 9. Gnarled Charred Ash-Trees with Warm Ember Foliage Puffs (clear of road!) ---
+  for (let i = 0; i < 54; i++) {
     const a = rng() * Math.PI * 2;
-    const r = range(rng, 245, 430);
+    const r = range(rng, 255, 580);
     const tx = VOLCANO_CENTER.x + Math.cos(a) * r;
     const tz = VOLCANO_CENTER.z + Math.sin(a) * r;
+    if (minVolcanicTrackHorizClearance(tx, tz) < 25) continue;
     const ty = getVolcanicHeight(tx, tz);
-    if (ty < 14 || ty > 88) continue;
-    // Keep clear of the Foundry Gate pass
-    if (Math.hypot(tx - gateCenter.x, tz - gateCenter.z) < 48) continue;
+    if (ty < 14 || ty > 105) continue;
+    if (Math.hypot(tx - gateCenter.x, tz - gateCenter.z) < 52) continue;
     const tm = new THREE.Matrix4()
       .makeTranslation(tx, ty, tz)
       .multiply(new THREE.Matrix4().makeRotationY(rng() * Math.PI * 2));
@@ -1417,18 +1586,32 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
   }
   group.add(emberMesh);
 
-  // --- Scenic Camera Anchors ---
+  // --- Scenic Camera Anchors aligned tightly to the 3.55 km road ---
+  const gateBack = new THREE.Vector3(
+    gateFrame.position.x - gateFrame.tangent.x * 76 + gateFrame.binormal.x * 26,
+    gateFrame.position.y + 32,
+    gateFrame.position.z - gateFrame.tangent.z * 76 + gateFrame.binormal.z * 26
+  );
+  const archPortalFrame = sampleVolcanicTrackAt(VOLCANIC_TUNNEL_RANGE.startT);
+  const archBackFrame = sampleVolcanicTrackAt(VOLCANIC_TUNNEL_RANGE.startT - 0.017);
+  const archBack = new THREE.Vector3(
+    archBackFrame.position.x + archBackFrame.binormal.x * 10,
+    archBackFrame.position.y + 11.5,
+    archBackFrame.position.z + archBackFrame.binormal.z * 10
+  );
   const anchors: VolcanicAnchors = {
-    overviewPos: new THREE.Vector3(355, 255, 435),
-    overviewTarget: new THREE.Vector3(-18, 52, -32),
-    foundryPos: new THREE.Vector3(248, gateGroundY + 34, 308),
-    foundryTarget: new THREE.Vector3(gateCenter.x, gateGroundY + 18, gateCenter.z),
-    lavaFallsPos: new THREE.Vector3(175, 78, -68),
-    lavaFallsTarget: new THREE.Vector3(368, 56, -152),
-    archPos: new THREE.Vector3(-195, archAnchorPos.y + 18, -225),
-    archTarget: new THREE.Vector3(archAnchorPos.x - 10, archAnchorPos.y + 20, archAnchorPos.z + 18),
-    craterPos: new THREE.Vector3(128, 224, 118),
-    craterTarget: new THREE.Vector3(VOLCANO_CENTER.x, 172, VOLCANO_CENTER.z),
+    overviewPos: new THREE.Vector3(445, 315, 515),
+    overviewTarget: new THREE.Vector3(38, 48, -55),
+    foundryPos: gateBack,
+    foundryTarget: new THREE.Vector3(gateFrame.position.x, gateFrame.position.y + 11, gateFrame.position.z),
+    lavaFallsPos: new THREE.Vector3(fallsFrame.position.x - 115, fallsFrame.position.y + 42, fallsFrame.position.z + 95),
+    lavaFallsTarget: new THREE.Vector3(530, 56, -285),
+    overpassPos: new THREE.Vector3(overpassFrame.position.x - 135, overpassFrame.position.y + 28, overpassFrame.position.z + 115),
+    overpassTarget: new THREE.Vector3(overpassFrame.position.x, overpassFrame.position.y - 26, overpassFrame.position.z),
+    archPos: archBack,
+    archTarget: new THREE.Vector3(archPortalFrame.position.x, archPortalFrame.position.y + 7.5, archPortalFrame.position.z),
+    craterPos: new THREE.Vector3(172, 236, 152),
+    craterTarget: new THREE.Vector3(VOLCANO_CENTER.x, 196, VOLCANO_CENTER.z),
   };
 
   const applyMood = (mood: VolcanicMood) => {
@@ -1443,6 +1626,7 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
     lavaFallMat.uniforms.uGlow.value = cfg.lavaGlow;
     beamMat.uniforms.uColor.value.setHex(cfg.beamColor);
     beamMat.uniforms.uOpacity.value = cfg.beamOpacity;
+    geyserMat.uniforms.uGlow.value = Math.max(1.0, cfg.lavaGlow * 1.12);
     emberMat.color.setHex(cfg.emberColor);
   };
 
@@ -1455,11 +1639,11 @@ export function buildVolcanicWorld(options?: { isMobile?: boolean }): VolcanicWo
     update: (time: number) => {
       lavaLakeMat.uniforms.uTime.value = time;
       lavaFallMat.uniforms.uTime.value = time;
+      geyserMat.uniforms.uTime.value = time;
 
-      // Rotate ancient molten bronze furnace halo rings smoothly
-      const [rA, rB] = forgeRingsGroup.children;
-      if (rA) rA.rotation.z = time * 0.14;
-      if (rB) rB.rotation.y = -time * 0.10;
+      // Subtle roaring eruption pulse on the crater magma geyser
+      const gScale = 0.96 + 0.08 * Math.sin(time * 3.8);
+      geyserGroup.scale.set(gScale, 1.0, gScale);
 
       // Pulse boiling lava splash rings
       for (let i = 0; i < splashRings.length; i++) {

@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { BOOST_PADS, sampleTrackArray, sampleTrackAt } from '../scene/trackMath';
+import { getAetherTrackAdapter, TrackAdapter } from '../scene/trackAdapter';
 import type { RivalMinimapPoint } from '../scene/SkyTrackViewport';
 
 interface TrackMinimapProps {
@@ -7,6 +7,7 @@ interface TrackMinimapProps {
   boosting: boolean;
   isTouchDevice: boolean;
   rivals?: RivalMinimapPoint[];
+  trackAdapter?: TrackAdapter;
 }
 
 const VIEW_W = 136;
@@ -18,9 +19,11 @@ export const TrackMinimap = memo(function TrackMinimap({
   boosting,
   isTouchDevice,
   rivals = [],
+  trackAdapter,
 }: TrackMinimapProps) {
+  const adapter = trackAdapter ?? getAetherTrackAdapter();
   const { pathD, startPt, padPts, project } = useMemo(() => {
-    const frames = sampleTrackArray(160);
+    const frames = adapter.sampleArray(160);
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -42,18 +45,19 @@ export const TrackMinimap = memo(function TrackMinimap({
       y: offsetY + (z - minZ) * scale,
     });
 
-    const d = frames
-      .map((f, idx) => {
-        const p = proj(f.position.x, f.position.z);
-        return `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`;
-      })
-      .join(' ') + ' Z';
+    const d =
+      frames
+        .map((f, idx) => {
+          const p = proj(f.position.x, f.position.z);
+          return `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+        })
+        .join(' ') + ' Z';
 
-    const sFrame = sampleTrackAt(0.04);
+    const sFrame = adapter.sampleAt(adapter.finishT);
     const start = proj(sFrame.position.x, sFrame.position.z);
 
-    const pads = BOOST_PADS.map((pad) => {
-      const pf = sampleTrackAt(pad.t);
+    const pads = adapter.boostPads.map((pad) => {
+      const pf = adapter.sampleAt(pad.t);
       return {
         id: pad.id,
         ...proj(
@@ -64,9 +68,9 @@ export const TrackMinimap = memo(function TrackMinimap({
     });
 
     return { pathD: d, startPt: start, padPts: pads, project: proj };
-  }, []);
+  }, [adapter]);
 
-  const kartFrame = sampleTrackAt(progressT);
+  const kartFrame = adapter.sampleAt(progressT);
   const kartPt = project(kartFrame.position.x, kartFrame.position.z);
 
   return (
@@ -117,7 +121,7 @@ export const TrackMinimap = memo(function TrackMinimap({
         />
         {/* Live AI rival kart dots */}
         {rivals.map((rival) => {
-          const rf = sampleTrackAt(rival.t);
+          const rf = adapter.sampleAt(rival.t);
           const rp = project(rf.position.x, rf.position.z);
           const fill = `#${rival.primaryColor.toString(16).padStart(6, '0')}`;
           return (
