@@ -96,6 +96,8 @@ export interface DriveTelemetry {
   shuntLocked: boolean;
   surfaceKind?: 'normal' | 'ice' | 'ash' | 'slag' | 'turbo';
   surfaceTag?: string | null;
+  onShortcut?: boolean;
+  shortcutU?: number;
   rivals: RivalMinimapPoint[];
   standings: RaceStandingRow[];
 }

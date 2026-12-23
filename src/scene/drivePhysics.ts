@@ -1,7 +1,6 @@
 import { TRACK_WIDTH } from './trackMath';
 import {
   getAetherTrackAdapter,
-  resolveSplitDividerAt,
   TrackAdapter,
   TrackSurfaceKind,
 } from './trackAdapter';
@@ -44,7 +43,9 @@ export interface DriveState {
   driftBlend?: number; // smoothed 0..1 blend into drift turn characteristics
   latImpulse?: number; // smoothly decaying lateral knock/bump velocity (m/s)
   surfaceKind?: TrackSurfaceKind; // live surface type under the kart
-  surfaceTag?: string | null; // short HUD callout for special zones (BLACK ICE / HOT SLAG / TURBO LANE)
+  surfaceTag?: string | null; // short HUD callout for special zones (BLACK ICE / HOT SLAG)
+  onShortcut?: boolean; // true while driving on a separate narrow shortcut branch road
+  shortcutU?: number; // normalized [0, 1] progress along the separate shortcut spline
 }
 
 export const DRIVE_CONSTANTS = {
@@ -111,6 +112,8 @@ export function createInitialDriveState(startT: number = DRIVE_CONSTANTS.START_T
     latImpulse: 0,
     surfaceKind: 'normal',
     surfaceTag: null,
+    onShortcut: false,
+    shortcutU: 0,
   };
 }
 
@@ -122,7 +125,11 @@ export function stepDrivePhysics(
   track: TrackAdapter = getAetherTrackAdapter()
 ): DriveState {
   const dt = Math.min(0.05, Math.max(0.001, dtRaw));
-  const frame = track.sampleAt(state.t);
+  const shortcut = track.shortcut;
+  let onShortcut = Boolean(shortcut && state.onShortcut);
+  let shortcutU = state.shortcutU ?? 0;
+  const frame =
+    onShortcut && shortcut ? shortcut.sampleAt(shortcutU) : track.sampleAt(state.t);
 
   const throttle = Math.max(0, Math.min(1, input.throttle));
   const steer = Math.max(-1, Math.min(1, input.steer));
@@ -175,8 +182,9 @@ export function stepDrivePhysics(
   if (boostPadCooldown > 0) boostPadCooldown = Math.max(0, boostPadCooldown - dt);
   if (driftHopTimer > 0) driftHopTimer = Math.max(0, driftHopTimer - dt);
 
-  // Track-specific surface physics (slick Black Ice, gritty Basalt, superheated Slag, Turbo Lane)
-  const surface = track.getSurfaceAt(state.t, state.lateral);
+  // Track-specific surface physics (slick Black Ice, gritty Basalt, superheated Slag)
+  const surface =
+    onShortcut && shortcut ? shortcut.surface : track.getSurfaceAt(state.t, state.lateral);
 
   // Subtle slope resistance / downhill gravity bonus
   const slopeAccel = -frame.tangent.y * 9.5;
@@ -350,15 +358,88 @@ export function stepDrivePhysics(
 
   lateral += dl;
 
-  // Advance arc-length position around closed circuit
+  // Advance arc-length position around closed circuit OR along the separate narrow shortcut branch!
   const dT = ds / Math.max(1, totalLengthMeters);
   const prevT = t;
-  t = ((t + dT) % 1 + 1) % 1;
-  lapProgress += dT;
+  let prevShortcutU = shortcutU;
+
+  if (onShortcut && shortcut) {
+    const dU = ds / Math.max(1, shortcut.lengthMeters);
+    shortcutU += dU;
+    // Map shortcut progress smoothly onto equivalent main-track [startT, endT] so taking the shorter chord gains real position!
+    const mainSpan = ((shortcut.endT - shortcut.startT) % 1 + 1) % 1;
+    const mappedT = ((shortcut.startT + Math.max(0, Math.min(1, shortcutU)) * mainSpan) % 1 + 1) % 1;
+    const eqDT = dU * mainSpan;
+    t = mappedT;
+    lapProgress += eqDT;
+
+    // Seamless exit merge back onto the main road's left edge once shortcut ends!
+    if (shortcutU >= 1) {
+      const exitFrame = shortcut.sampleAt(1);
+      const mainExit = track.sampleAt(shortcut.endT);
+      const worldX = exitFrame.position.x + exitFrame.binormal.x * lateral;
+      const worldZ = exitFrame.position.z + exitFrame.binormal.z * lateral;
+      const relX = worldX - mainExit.position.x;
+      const relZ = worldZ - mainExit.position.z;
+      const projectedLat = relX * mainExit.binormal.x + relZ * mainExit.binormal.z;
+      const exitBounds = track.getLateralBounds(mainExit.width);
+      onShortcut = false;
+      shortcutU = 0;
+      t = shortcut.endT;
+      lateral = Math.max(-exitBounds.maxLateral, Math.min(exitBounds.maxLateral, projectedLat));
+      // Blend yaw smoothly into main road tangent
+      const scDirX = exitFrame.tangent.x * Math.cos(headingOffset) + exitFrame.binormal.x * Math.sin(headingOffset);
+      const scDirZ = exitFrame.tangent.z * Math.cos(headingOffset) + exitFrame.binormal.z * Math.sin(headingOffset);
+      const dotFwd = scDirX * mainExit.tangent.x + scDirZ * mainExit.tangent.z;
+      const dotRight = scDirX * mainExit.binormal.x + scDirZ * mainExit.binormal.z;
+      headingOffset = Math.max(
+        -DRIVE_CONSTANTS.HEADING_LIMIT,
+        Math.min(DRIVE_CONSTANTS.HEADING_LIMIT, Math.atan2(dotRight, dotFwd))
+      );
+    }
+  } else {
+    t = ((t + dT) % 1 + 1) % 1;
+    lapProgress += dT;
+
+    // Shallow, natural entry right at the left apron seam (light steer left glides straight onto the bridge with zero jump!)
+    if (shortcut && !airborne && speed > 10 && dT > 0) {
+      const inEntryWindow = t >= shortcut.startT && t <= shortcut.startT + 0.005;
+      const mainHalf = frame.width * 0.5;
+      const onBranchSide =
+        shortcut.side < 0 ? lateral <= -mainHalf + 4.8 : lateral >= mainHalf - 4.8;
+      const angledTowardBranch =
+        shortcut.side < 0 ? headingOffset <= 0.25 : headingOffset >= -0.25;
+      if (inEntryWindow && onBranchSide && angledTowardBranch) {
+        const scEntry = shortcut.sampleAt(0);
+        const worldX = frame.position.x + frame.binormal.x * lateral;
+        const worldZ = frame.position.z + frame.binormal.z * lateral;
+        const relX = worldX - scEntry.position.x;
+        const relZ = worldZ - scEntry.position.z;
+        const scLat = relX * scEntry.binormal.x + relZ * scEntry.binormal.z;
+        const scFwd = relX * scEntry.tangent.x + relZ * scEntry.tangent.z;
+        const scHalf = scEntry.width * 0.5;
+        if (Math.abs(scLat) <= scHalf * 0.9) {
+          onShortcut = true;
+          shortcutU = Math.max(0.0, Math.min(0.04, scFwd / Math.max(1, shortcut.lengthMeters)));
+          prevShortcutU = shortcutU;
+          lateral = Math.max(-scHalf + 1.0, Math.min(scHalf - 1.0, scLat));
+          const mDirX = frame.tangent.x * Math.cos(headingOffset) + frame.binormal.x * Math.sin(headingOffset);
+          const mDirZ = frame.tangent.z * Math.cos(headingOffset) + frame.binormal.z * Math.sin(headingOffset);
+          const dotFwd = mDirX * scEntry.tangent.x + mDirZ * scEntry.tangent.z;
+          const dotRight = mDirX * scEntry.binormal.x + mDirZ * scEntry.binormal.z;
+          headingOffset = Math.max(
+            -DRIVE_CONSTANTS.HEADING_LIMIT,
+            Math.min(DRIVE_CONSTANTS.HEADING_LIMIT, Math.atan2(dotRight, dotFwd))
+          );
+        }
+      }
+    }
+  }
 
   // --- Optional Skybridge Gap Jump Ramp Launch & Ballistic Airtime ---
-  const nextFrame = track.sampleAt(t);
-  const gapJump = track.gapJump;
+  const nextFrame =
+    onShortcut && shortcut ? shortcut.sampleAt(shortcutU) : track.sampleAt(t);
+  const gapJump = onShortcut ? null : track.gapJump;
   const crossingGapStart =
     gapJump !== null && prevT <= gapJump.gapStartT && t > gapJump.gapStartT && dT > 0;
 
@@ -405,31 +486,6 @@ export function stepDrivePhysics(
     airHeight = track.getRampOffsetAt(t);
   }
 
-  // Solid tapered collision against the split-path central median island
-  if (!airborne && track.splitSection) {
-    const divider = resolveSplitDividerAt(track.splitSection, t);
-    if (divider) {
-      const kartHalfW = 1.08;
-      const offsetFromCenter = lateral - divider.centerLateral;
-      const minClear = divider.halfWidth + kartHalfW;
-      if (Math.abs(offsetFromCenter) < minClear) {
-        const pushSign =
-          Math.abs(offsetFromCenter) > 0.02
-            ? Math.sign(offsetFromCenter)
-            : state.lateral >= divider.centerLateral
-              ? 1
-              : -1;
-        lateral = divider.centerLateral + pushSign * minClear;
-        latImpulse = pushSign * Math.max(Math.abs(latImpulse), 6.5);
-        headingOffset *= 0.65;
-        if (speed > 20) {
-          speed *= 1 - Math.min(0.14, dt * 1.15);
-        }
-        wallHitTimer = Math.max(wallHitTimer, 0.22);
-      }
-    }
-  }
-
   // Dynamic open-edge danger zone based on local variable track width!
   const { maxLateral, fallOffLateral } = track.getLateralBounds(nextFrame.width);
   if (!fellOff && !airborne) {
@@ -467,31 +523,39 @@ export function stepDrivePhysics(
     distanceDriven += ds;
   }
 
-  // Check overlap with glowing track boost pads (including bonus split-shortcut pad)
+  // Check overlap with glowing track boost pads (or the bonus pad on the narrow Ice Shortcut bridge!)
   if (boostPadCooldown <= 0 && speed > 4) {
     const kartHalfW = 1.15;
-    const checkPad = (pad: { t: number; lateralCenter: number; widthMeters: number; lengthMeters: number }): boolean => {
-      let dtPad = Math.abs(t - pad.t);
-      if (dtPad > 0.5) dtPad = 1 - dtPad;
-      const halfLenT = (pad.lengthMeters * 0.5 + 1.8) / Math.max(1, totalLengthMeters);
-      if (dtPad <= halfLenT && Math.abs(lateral - pad.lateralCenter) <= pad.widthMeters * 0.5 + kartHalfW) {
-        boostTimer = Math.max(boostTimer, 1.55);
-        speed = Math.max(speed, DRIVE_CONSTANTS.MAX_SPEED * 0.98);
+    if (onShortcut && shortcut) {
+      const halfLenU = (shortcut.boostPadLengthMeters * 0.5 + 1.8) / Math.max(1, shortcut.lengthMeters);
+      if (
+        Math.abs(shortcutU - shortcut.boostPadU) <= halfLenU &&
+        Math.abs(lateral) <= shortcut.boostPadWidthMeters * 0.5 + kartHalfW
+      ) {
+        boostTimer = Math.max(boostTimer, 1.75);
+        speed = Math.max(speed, DRIVE_CONSTANTS.MAX_SPEED * 1.02);
         boostPadCooldown = 0.65;
         padHitCounter += 1;
-        return true;
+      } else if (prevShortcutU < shortcut.boostPadU && shortcutU >= shortcut.boostPadU && Math.abs(lateral) <= shortcut.boostPadWidthMeters * 0.5 + kartHalfW) {
+        boostTimer = Math.max(boostTimer, 1.75);
+        speed = Math.max(speed, DRIVE_CONSTANTS.MAX_SPEED * 1.02);
+        boostPadCooldown = 0.65;
+        padHitCounter += 1;
       }
-      return false;
-    };
-    let hit = false;
-    for (let i = 0; i < track.boostPads.length; i++) {
-      if (checkPad(track.boostPads[i])) {
-        hit = true;
-        break;
+    } else {
+      for (let i = 0; i < track.boostPads.length; i++) {
+        const pad = track.boostPads[i];
+        let dtPad = Math.abs(t - pad.t);
+        if (dtPad > 0.5) dtPad = 1 - dtPad;
+        const halfLenT = (pad.lengthMeters * 0.5 + 1.8) / Math.max(1, totalLengthMeters);
+        if (dtPad <= halfLenT && Math.abs(lateral - pad.lateralCenter) <= pad.widthMeters * 0.5 + kartHalfW) {
+          boostTimer = Math.max(boostTimer, 1.55);
+          speed = Math.max(speed, DRIVE_CONSTANTS.MAX_SPEED * 0.98);
+          boostPadCooldown = 0.65;
+          padHitCounter += 1;
+          break;
+        }
       }
-    }
-    if (!hit && track.splitSection) {
-      checkPad(track.splitSection.shortcutBoostPad);
     }
   }
 
@@ -529,5 +593,7 @@ export function stepDrivePhysics(
     latImpulse,
     surfaceKind: surface.kind,
     surfaceTag: surface.hudTag,
+    onShortcut,
+    shortcutU,
   };
 }

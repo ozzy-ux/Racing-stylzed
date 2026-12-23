@@ -868,6 +868,8 @@ export function createRaceController(opts: RaceControllerOptions): RaceControlle
               airHeight: 0,
               airVelY: 0,
               airborne: false,
+              onShortcut: false,
+              shortcutU: 0,
             };
             respawnDropTimer = RESPAWN_DROP_DURATION;
             respawnTouchdownDone = false;
@@ -895,14 +897,18 @@ export function createRaceController(opts: RaceControllerOptions): RaceControlle
               speed: driveState.speed + (32 - driveState.speed) * Math.min(1, dt * 6),
             };
           }
-          const curBounds = track.getLateralBounds(track.sampleAt(driveState.t).width);
+          const curPlayerFrame =
+            driveState.onShortcut && track.shortcut
+              ? track.shortcut.sampleAt(driveState.shortcutU ?? 0)
+              : track.sampleAt(driveState.t);
+          const curBounds = track.getLateralBounds(curPlayerFrame.width);
           if (
             driveState.fellOff ||
             (!driveState.airborne &&
-              !track.isInGap(driveState.t) &&
+              (driveState.onShortcut || !track.isInGap(driveState.t)) &&
               Math.abs(driveState.lateral) > curBounds.fallOffLateral)
           ) {
-            const ff = track.sampleAt(driveState.t);
+            const ff = curPlayerFrame;
             const dropAirY = Math.max(0, driveState.airHeight ?? 0);
             fallTimer = 0.001;
             fallTrailAccum = 0;
@@ -1340,8 +1346,11 @@ export function createRaceController(opts: RaceControllerOptions): RaceControlle
         }
       }
 
-      // Player car transform & animation
-      const kartFrame = track.sampleAt(driveState.t);
+      // Player car transform & animation (seamlessly follows real Ice Shortcut bridge when active!)
+      const kartFrame =
+        driveState.onShortcut && track.shortcut
+          ? track.shortcut.sampleAt(driveState.shortcutU ?? 0)
+          : track.sampleAt(driveState.t);
       const visualSlip = driveState.driftSlip ?? 0;
       const pSpinProgress =
         playerSpinTimer > 0 ? 1 - playerSpinTimer / Math.max(0.01, playerSpinDuration) : -1;
@@ -1802,7 +1811,10 @@ export function createRaceController(opts: RaceControllerOptions): RaceControlle
           const shieldActive = playerShieldTimer > 0;
           const surfaceTag = driveState.surfaceTag ?? null;
           const surfaceKind = driveState.surfaceKind ?? 'normal';
-          const sig = `${speedKmh}|${driveState.lap}|${raceFinished ? 1 : 0}|${boosting ? 1 : 0}|${drifting ? 1 : 0}|${chargeStep}|${timeStep}|${tStep}|${position}|${playerHp}|${shieldActive ? 1 : 0}|${invSig}|${toastVersion}|${rivalSig}|${countdownStep ?? 'n'}|${screenFlash ?? 'n'}|${flashId}|${shuntLocked ? 1 : 0}|${surfaceTag ?? 'n'}`;
+          const onShortcut = Boolean(driveState.onShortcut);
+          const shortcutU = driveState.shortcutU ?? 0;
+          const scStep = onShortcut ? Math.round(shortcutU * 200) : -1;
+          const sig = `${speedKmh}|${driveState.lap}|${raceFinished ? 1 : 0}|${boosting ? 1 : 0}|${drifting ? 1 : 0}|${chargeStep}|${timeStep}|${tStep}|${position}|${playerHp}|${shieldActive ? 1 : 0}|${invSig}|${toastVersion}|${rivalSig}|${countdownStep ?? 'n'}|${screenFlash ?? 'n'}|${flashId}|${shuntLocked ? 1 : 0}|${surfaceTag ?? 'n'}|${scStep}`;
           if (sig !== lastTelemetrySig) {
             lastTelemetrySig = sig;
             onTelemetry({
@@ -1834,6 +1846,8 @@ export function createRaceController(opts: RaceControllerOptions): RaceControlle
               shuntLocked,
               surfaceKind,
               surfaceTag,
+              onShortcut,
+              shortcutU,
               rivals: aiEntities.map((e) => ({
                 id: e.state.id,
                 t: e.state.t,

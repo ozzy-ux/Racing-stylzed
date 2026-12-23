@@ -6,6 +6,8 @@ interface TrackMinimapProps {
   progressT: number;
   boosting: boolean;
   isTouchDevice: boolean;
+  onShortcut?: boolean;
+  shortcutU?: number;
   rivals?: RivalMinimapPoint[];
   trackAdapter?: TrackAdapter;
 }
@@ -18,11 +20,13 @@ export const TrackMinimap = memo(function TrackMinimap({
   progressT,
   boosting,
   isTouchDevice,
+  onShortcut = false,
+  shortcutU = 0,
   rivals = [],
   trackAdapter,
 }: TrackMinimapProps) {
   const adapter = trackAdapter ?? getAetherTrackAdapter();
-  const { pathD, startPt, padPts, project } = useMemo(() => {
+  const { pathD, shortcutPathD, startPt, padPts, project } = useMemo(() => {
     const frames = adapter.sampleArray(160);
     let minX = Infinity;
     let maxX = -Infinity;
@@ -53,6 +57,17 @@ export const TrackMinimap = memo(function TrackMinimap({
         })
         .join(' ') + ' Z';
 
+    let scD: string | null = null;
+    if (adapter.shortcut) {
+      const scFrames = adapter.shortcut.sampleArray(36);
+      scD = scFrames
+        .map((f, idx) => {
+          const p = proj(f.position.x, f.position.z);
+          return `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+        })
+        .join(' ');
+    }
+
     const sFrame = adapter.sampleAt(adapter.finishT);
     const start = proj(sFrame.position.x, sFrame.position.z);
 
@@ -67,10 +82,13 @@ export const TrackMinimap = memo(function TrackMinimap({
       };
     });
 
-    return { pathD: d, startPt: start, padPts: pads, project: proj };
+    return { pathD: d, shortcutPathD: scD, startPt: start, padPts: pads, project: proj };
   }, [adapter]);
 
-  const kartFrame = adapter.sampleAt(progressT);
+  const kartFrame =
+    onShortcut && adapter.shortcut
+      ? adapter.shortcut.sampleAt(shortcutU)
+      : adapter.sampleAt(progressT);
   const kartPt = project(kartFrame.position.x, kartFrame.position.z);
 
   return (
@@ -106,6 +124,18 @@ export const TrackMinimap = memo(function TrackMinimap({
           strokeLinejoin="round"
           strokeLinecap="round"
         />
+        {/* Separate narrow Ice Shortcut chord (Boreal Ridge only) */}
+        {shortcutPathD && (
+          <path
+            d={shortcutPathD}
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="2.1"
+            strokeDasharray="3.2 2.2"
+            strokeLinecap="round"
+            opacity="0.92"
+          />
+        )}
         {/* Boost pad markers */}
         {padPts.map((pt) => (
           <circle key={pt.id} cx={pt.x} cy={pt.y} r="1.9" fill="#fbbf24" opacity="0.85" />

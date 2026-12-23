@@ -31,6 +31,11 @@ import {
   sampleGlacierTrackArray,
   sampleGlacierTrackAt,
 } from './glacierTrackMath';
+import {
+  getGlacierShortcutDef,
+  sampleGlacierShortcutArray,
+  sampleGlacierShortcutAt,
+} from './glacierShortcut';
 
 export interface TrackGapJumpDef {
   rampStartT: number;
@@ -58,26 +63,6 @@ export interface TrackSurfaceSample {
   shoulderDragMul: number;
 }
 
-export interface SplitSectionDef {
-  id: string;
-  startT: number;
-  endT: number;
-  /** Normalized lead-in/out taper fraction for smooth angled divider nose cones */
-  taperT: number;
-  /** Signed lateral position of the center divider wall (+ = right, - = left) */
-  dividerLateral: number;
-  /** Full half-width of the raised divider barrier wall (m) */
-  dividerHalfWidth: number;
-  /** Which side is the tight high-reward shortcut */
-  shortcutSide: 'left' | 'right';
-  shortcutSurface: TrackSurfaceKind;
-  shortcutLabel: string;
-  safeLabel: string;
-  accentHex: number;
-  /** Bonus boost pad placed directly inside the risky shortcut lane */
-  shortcutBoostPad: BoostPadDef;
-}
-
 export type TrackPowerUpType =
   | 'nitro'
   | 'shunt'
@@ -92,9 +77,26 @@ export interface SurfaceZoneVisual {
   startT: number;
   endT: number;
   kind: TrackSurfaceKind;
-  /** Optional lateral window (in meters) — omit for full road width */
-  latMin?: number;
-  latMax?: number;
+}
+
+/**
+ * A genuine, physically separate narrow shortcut road branching off the main circuit
+ * at a shallow steering angle and rejoining further ahead (shorter real 3D distance!).
+ */
+export interface RealShortcutAdapter {
+  id: string;
+  startT: number;
+  endT: number;
+  side: -1 | 1;
+  narrowWidthMeters: number;
+  lengthMeters: number;
+  savedMeters: number;
+  boostPadU: number;
+  boostPadWidthMeters: number;
+  boostPadLengthMeters: number;
+  surface: TrackSurfaceSample;
+  sampleAt: (u: number) => TrackFrame;
+  sampleArray: (count: number) => TrackFrame[];
 }
 
 export interface TrackAdapter {
@@ -105,7 +107,7 @@ export interface TrackAdapter {
   totalLengthMeters: number;
   boostPads: readonly BoostPadDef[];
   gapJump: TrackGapJumpDef | null;
-  splitSection: SplitSectionDef | null;
+  shortcut: RealShortcutAdapter | null;
   surfaceZones: readonly SurfaceZoneVisual[];
   powerUpPool: readonly TrackPowerUpType[];
   getSurfaceAt: (t: number, lateral: number) => TrackSurfaceSample;
@@ -131,54 +133,6 @@ function isInRangeT(tRaw: number, startT: number, endT: number): boolean {
   return t >= startT || t <= endT;
 }
 
-/**
- * Computes the tapered physical half-width of a split-path divider island at `t`.
- * Returns `null` when outside `[split.startT, split.endT]`.
- */
-export function resolveSplitDividerAt(
-  split: SplitSectionDef | null,
-  tRaw: number
-): { centerLateral: number; halfWidth: number; progress: number } | null {
-  if (!split) return null;
-  const t = wrapT01(tRaw);
-  if (t < split.startT || t > split.endT) return null;
-  const span = Math.max(0.0001, split.endT - split.startT);
-  const taper = Math.min(split.taperT, span * 0.25);
-  let factor = 1;
-  if (t < split.startT + taper) {
-    const u = (t - split.startT) / taper;
-    factor = u * u * (3 - 2 * u);
-  } else if (t > split.endT - taper) {
-    const u = (split.endT - t) / taper;
-    factor = u * u * (3 - 2 * u);
-  }
-  return {
-    centerLateral: split.dividerLateral,
-    halfWidth: split.dividerHalfWidth * Math.max(0.18, factor),
-    progress: (t - split.startT) / span,
-  };
-}
-
-/**
- * Returns the center lateral coordinate of either the `'shortcut'` or `'safe'` lane
- * inside a split section for a given local road width.
- */
-export function getSplitLaneCenter(
-  split: SplitSectionDef,
-  roadWidth: number,
-  choice: 'shortcut' | 'safe'
-): number {
-  const half = roadWidth * 0.5;
-  const leftEdge = -half + 1.4;
-  const rightEdge = half - 1.4;
-  const divLeft = split.dividerLateral - split.dividerHalfWidth;
-  const divRight = split.dividerLateral + split.dividerHalfWidth;
-  const wantRight =
-    (choice === 'shortcut' && split.shortcutSide === 'right') ||
-    (choice === 'safe' && split.shortcutSide === 'left');
-  return wantRight ? (divRight + rightEdge) * 0.5 : (leftEdge + divLeft) * 0.5;
-}
-
 const SURFACE_NORMAL_AETHER: TrackSurfaceSample = {
   kind: 'normal',
   hudTag: null,
@@ -187,16 +141,6 @@ const SURFACE_NORMAL_AETHER: TrackSurfaceSample = {
   driftChargeMul: 1.0,
   speedMul: 1.0,
   shoulderDragMul: 1.0,
-};
-
-const SURFACE_TURBO: TrackSurfaceSample = {
-  kind: 'turbo',
-  hudTag: 'TURBO LANE',
-  grip: 1.06,
-  driftSlip: 0.94,
-  driftChargeMul: 1.15,
-  speedMul: 1.07,
-  shoulderDragMul: 0.95,
 };
 
 const SURFACE_VOLCANIC_BASALT: TrackSurfaceSample = {
@@ -215,7 +159,7 @@ const SURFACE_SLAG_HOT: TrackSurfaceSample = {
   grip: 1.12,
   driftSlip: 0.86,
   driftChargeMul: 1.18,
-  speedMul: 1.085,
+  speedMul: 1.06,
   shoulderDragMul: 1.5,
 };
 
@@ -235,85 +179,18 @@ const SURFACE_BLACK_ICE: TrackSurfaceSample = {
   grip: 0.62,
   driftSlip: 1.42,
   driftChargeMul: 1.4,
-  speedMul: 1.055,
+  speedMul: 1.04,
   shoulderDragMul: 1.15,
 };
 
-const AETHER_SPLIT: SplitSectionDef = {
-  id: 'aether_twin_lanes',
-  startT: 0.405,
-  endT: 0.495,
-  taperT: 0.008,
-  dividerLateral: 1.8,
-  dividerHalfWidth: 1.15,
-  shortcutSide: 'right',
-  shortcutSurface: 'turbo',
-  shortcutLabel: 'TURBO',
-  safeLabel: 'WIDE',
-  accentHex: 0x38bdf8,
-  shortcutBoostPad: {
-    id: 'split_aether_pad',
-    t: 0.45,
-    lateralCenter: 6.1,
-    widthMeters: 4.8,
-    lengthMeters: 16,
-  },
-};
-
-const VOLCANIC_SPLIT: SplitSectionDef = {
-  id: 'ignis_slag_split',
-  startT: 0.505,
-  endT: 0.60,
-  taperT: 0.008,
-  dividerLateral: -1.9,
-  dividerHalfWidth: 1.25,
-  shortcutSide: 'left',
-  shortcutSurface: 'slag',
-  shortcutLabel: 'SLAG',
-  safeLabel: 'COOL',
-  accentHex: 0xf97316,
-  shortcutBoostPad: {
-    id: 'split_ignis_pad',
-    t: 0.552,
-    lateralCenter: -6.4,
-    widthMeters: 5.0,
-    lengthMeters: 17,
-  },
-};
-
-const GLACIER_SPLIT: SplitSectionDef = {
-  id: 'boreal_lagoon_split',
-  startT: 0.095,
-  endT: 0.195,
-  taperT: 0.009,
-  dividerLateral: 2.6,
-  dividerHalfWidth: 1.25,
-  shortcutSide: 'right',
-  shortcutSurface: 'ice',
-  shortcutLabel: 'ICE',
-  safeLabel: 'SNOW',
-  accentHex: 0x22d3ee,
-  shortcutBoostPad: {
-    id: 'split_boreal_pad',
-    t: 0.145,
-    lateralCenter: 7.4,
-    widthMeters: 5.2,
-    lengthMeters: 17,
-  },
-};
-
-const AETHER_SURFACE_ZONES: readonly SurfaceZoneVisual[] = [
-  { startT: AETHER_SPLIT.startT, endT: AETHER_SPLIT.endT, kind: 'turbo', latMin: 2.95, latMax: 10.6 },
-];
+const AETHER_SURFACE_ZONES: readonly SurfaceZoneVisual[] = [];
 
 const VOLCANIC_SURFACE_ZONES: readonly SurfaceZoneVisual[] = [
   { startT: 0.365, endT: 0.435, kind: 'slag' },
-  { startT: VOLCANIC_SPLIT.startT, endT: VOLCANIC_SPLIT.endT, kind: 'slag', latMin: -11.0, latMax: -3.15 },
   { startT: 0.74, endT: 0.815, kind: 'slag' },
 ];
 
 const GLACIER_SURFACE_ZONES: readonly SurfaceZoneVisual[] = [
-  { startT: GLACIER_SPLIT.startT, endT: GLACIER_SPLIT.endT, kind: 'ice', latMin: 3.85, latMax: 13.0 },
   { startT: GLACIER_TUNNEL_RANGE.startT, endT: GLACIER_TUNNEL_RANGE.endT, kind: 'ice' },
   { startT: 0.715, endT: 0.76, kind: 'ice' },
 ];
@@ -344,18 +221,10 @@ export function getAetherTrackAdapter(): TrackAdapter {
       totalLengthMeters: getTrackMetadata().totalLengthMeters,
       boostPads: BOOST_PADS,
       gapJump: TRACK_GAP_JUMP,
-      splitSection: AETHER_SPLIT,
+      shortcut: null,
       surfaceZones: AETHER_SURFACE_ZONES,
       powerUpPool: AETHER_POWERUP_POOL,
-      getSurfaceAt: (t, lateral) => {
-        if (
-          isInRangeT(t, AETHER_SPLIT.startT, AETHER_SPLIT.endT) &&
-          lateral > AETHER_SPLIT.dividerLateral + AETHER_SPLIT.dividerHalfWidth * 0.5
-        ) {
-          return SURFACE_TURBO;
-        }
-        return SURFACE_NORMAL_AETHER;
-      },
+      getSurfaceAt: () => SURFACE_NORMAL_AETHER,
       sampleAt: sampleTrackAt,
       sampleArray: sampleTrackArray,
       getWidthAt: getTrackWidthAt,
@@ -369,8 +238,7 @@ export function getAetherTrackAdapter(): TrackAdapter {
 
 export function getVolcanicTrackAdapter(): TrackAdapter {
   if (!cachedVolcanicAdapter) {
-    // Player spawns on the painted starting grid just behind the Foundry Gate decal (0.03)
-    const startT = VOLCANIC_START_T - 0.0095; // ~0.0205 (AI rivals fill 0.0230..0.0290 right up to line)
+    const startT = VOLCANIC_START_T - 0.0095;
     cachedVolcanicAdapter = {
       id: 'volcanic',
       startT,
@@ -379,16 +247,10 @@ export function getVolcanicTrackAdapter(): TrackAdapter {
       totalLengthMeters: getVolcanicTrackMetadata().totalLengthMeters,
       boostPads: VOLCANIC_BOOST_PADS,
       gapJump: null,
-      splitSection: VOLCANIC_SPLIT,
+      shortcut: null,
       surfaceZones: VOLCANIC_SURFACE_ZONES,
       powerUpPool: VOLCANIC_POWERUP_POOL,
-      getSurfaceAt: (t, lateral) => {
-        if (
-          isInRangeT(t, VOLCANIC_SPLIT.startT, VOLCANIC_SPLIT.endT) &&
-          lateral < VOLCANIC_SPLIT.dividerLateral - VOLCANIC_SPLIT.dividerHalfWidth * 0.5
-        ) {
-          return SURFACE_SLAG_HOT;
-        }
+      getSurfaceAt: (t) => {
         if (isInRangeT(t, 0.365, 0.435) || isInRangeT(t, 0.74, 0.815)) {
           return SURFACE_SLAG_HOT;
         }
@@ -408,6 +270,22 @@ export function getVolcanicTrackAdapter(): TrackAdapter {
 export function getGlacierTrackAdapter(): TrackAdapter {
   if (!cachedGlacierAdapter) {
     const startT = GLACIER_START_T - 0.0095;
+    const scDef = getGlacierShortcutDef();
+    const shortcut: RealShortcutAdapter = {
+      id: scDef.id,
+      startT: scDef.startT,
+      endT: scDef.endT,
+      side: scDef.side,
+      narrowWidthMeters: scDef.narrowWidthMeters,
+      lengthMeters: scDef.lengthMeters,
+      savedMeters: scDef.savedMeters,
+      boostPadU: scDef.boostPadU,
+      boostPadWidthMeters: scDef.boostPadWidthMeters,
+      boostPadLengthMeters: scDef.boostPadLengthMeters,
+      surface: SURFACE_BLACK_ICE,
+      sampleAt: sampleGlacierShortcutAt,
+      sampleArray: sampleGlacierShortcutArray,
+    };
     cachedGlacierAdapter = {
       id: 'glacier',
       startT,
@@ -416,16 +294,10 @@ export function getGlacierTrackAdapter(): TrackAdapter {
       totalLengthMeters: getGlacierTrackMetadata().totalLengthMeters,
       boostPads: GLACIER_BOOST_PADS,
       gapJump: GLACIER_GAP_JUMP,
-      splitSection: GLACIER_SPLIT,
+      shortcut,
       surfaceZones: GLACIER_SURFACE_ZONES,
       powerUpPool: GLACIER_POWERUP_POOL,
-      getSurfaceAt: (t, lateral) => {
-        if (
-          isInRangeT(t, GLACIER_SPLIT.startT, GLACIER_SPLIT.endT) &&
-          lateral > GLACIER_SPLIT.dividerLateral + GLACIER_SPLIT.dividerHalfWidth * 0.5
-        ) {
-          return SURFACE_BLACK_ICE;
-        }
+      getSurfaceAt: (t) => {
         if (
           isInRangeT(t, GLACIER_TUNNEL_RANGE.startT, GLACIER_TUNNEL_RANGE.endT) ||
           isInRangeT(t, 0.715, 0.76)

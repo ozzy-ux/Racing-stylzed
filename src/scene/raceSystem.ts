@@ -1,10 +1,5 @@
 import { DRIVE_CONSTANTS } from './drivePhysics';
-import {
-  getAetherTrackAdapter,
-  getSplitLaneCenter,
-  resolveSplitDividerAt,
-  TrackAdapter,
-} from './trackAdapter';
+import { getAetherTrackAdapter, TrackAdapter } from './trackAdapter';
 
 export type PowerUpType =
   | 'nitro'
@@ -88,17 +83,8 @@ export function createInitialPickups(
   ROW_LAYOUTS.forEach((row, rIdx) => {
     const roadWidth = track.getWidthAt(row.t);
     const laneOffset = Math.min(6.2, Math.max(3.4, roadWidth * 0.5 - 2.6));
-    const divider = resolveSplitDividerAt(track.splitSection, row.t);
     row.items.forEach((defaultType, cIdx) => {
-      let lat = LANE_FRACS[cIdx] * laneOffset;
-      if (divider && track.splitSection) {
-        const minClear = divider.halfWidth + 2.0;
-        if (Math.abs(lat - divider.centerLateral) < minClear) {
-          const choice = cIdx === 1 ? 'safe' : lat >= divider.centerLateral ? 'safe' : 'shortcut';
-          lat = getSplitLaneCenter(track.splitSection, roadWidth, choice);
-        }
-      }
-      // Track-specific pool flavors each circuit while preserving balanced coverage
+      const lat = LANE_FRACS[cIdx] * laneOffset;
       const type =
         pool && (rIdx + cIdx) % 2 === 1
           ? (pool[poolCursor++ % pool.length] as PowerUpType)
@@ -112,20 +98,6 @@ export function createInitialPickups(
       });
     });
   });
-
-  // Bonus high-value reward node inside the risky split-path shortcut lane!
-  if (track.splitSection) {
-    const split = track.splitSection;
-    const bonusT = (split.startT + split.endT) * 0.5 - 0.018;
-    const bonusLat = getSplitLaneCenter(split, track.getWidthAt(bonusT), 'shortcut');
-    nodes.push({
-      id: `pk_split_bonus`,
-      t: bonusT,
-      lateral: bonusLat,
-      type: track.id === 'volcanic' ? 'shunt' : 'nitro',
-      respawnTimer: 0,
-    });
-  }
   return nodes;
 }
 
@@ -780,43 +752,6 @@ export function stepAiRacer(
     }
   }
 
-  // Respect Blur-style Split-Path median dividers & pick safe vs risky shortcut lane cleanly
-  if (track.splitSection) {
-    const split = track.splitSection;
-    const distToSplitStart = wrappedDeltaT(ai.t, split.startT);
-    const lookAheadSplit = 95 / Math.max(1, totalLengthMeters);
-    const inSplit = ai.t >= split.startT && ai.t <= split.endT;
-    const approachingSplit = distToSplitStart > 0 && distToSplitStart < lookAheadSplit;
-
-    if (inSplit || approachingSplit) {
-      // Aces & bruisers favor the tight high-reward shortcut; rookies take the wider safe lane
-      const prefersShortcut =
-        profile.id === 'ace' ||
-        profile.id === 'bruiser' ||
-        (profile.id === 'wildcard' && (ai.preferredLaneFrac ?? 0) >= 0);
-      const chosenLane: 'shortcut' | 'safe' = inSplit
-        ? (split.shortcutSide === 'right'
-            ? ai.lateral >= split.dividerLateral
-            : ai.lateral <= split.dividerLateral)
-          ? 'shortcut'
-          : 'safe'
-        : prefersShortcut
-          ? 'shortcut'
-          : 'safe';
-      const laneCenter = getSplitLaneCenter(split, frame.width, chosenLane);
-      desiredLat = laneCenter;
-
-      // If taking shortcut, aim for the bonus boost pad inside it
-      if (chosenLane === 'shortcut') {
-        const pad = split.shortcutBoostPad;
-        const dtPad = wrappedDeltaT(ai.t, pad.t);
-        if (dtPad > 0 && dtPad < 68 / Math.max(1, totalLengthMeters)) {
-          desiredLat = pad.lateralCenter;
-        }
-      }
-    }
-  }
-
   desiredLat = Math.max(-maxLat, Math.min(maxLat, desiredLat));
   // Smooth committed targetLateral so instant swaps don't whip the steering wheel
   ai.targetLateral = desiredLat;
@@ -830,29 +765,7 @@ export function stepAiRacer(
   const latVel = prevLatVel + velDelta;
   ai.latVel = latVel;
 
-  let nextLat = ai.lateral + latVel * dt;
-
-  // Solid split-divider collision for AI (check both current and projected nextT for the entry nose)
-  if (track.splitSection) {
-    const nextTProbe = ((ai.t + (ai.speed * dt) / Math.max(1, totalLengthMeters)) % 1 + 1) % 1;
-    const divider =
-      resolveSplitDividerAt(track.splitSection, nextTProbe) ??
-      resolveSplitDividerAt(track.splitSection, ai.t);
-    if (divider) {
-      const minClear = divider.halfWidth + 1.18;
-      const offset = nextLat - divider.centerLateral;
-      if (Math.abs(offset) < minClear) {
-        const pushSign =
-          Math.abs(offset) > 0.02
-            ? Math.sign(offset)
-            : ai.lateral >= divider.centerLateral
-              ? 1
-              : -1;
-        nextLat = divider.centerLateral + pushSign * minClear;
-        ai.latVel = pushSign * 1.6;
-      }
-    }
-  }
+  const nextLat = ai.lateral + latVel * dt;
 
   if (nextLat > maxLat) {
     ai.lateral = maxLat;
@@ -896,24 +809,13 @@ export function stepAiRacer(
 
   // Check boost pad overlap for AI too
   if (!ai.airborne && ai.padCooldown <= 0 && ai.speed > 6) {
-    let aiHitPad = false;
     for (let i = 0; i < track.boostPads.length; i++) {
       const pad = track.boostPads[i];
       if (Math.abs(wrappedDeltaT(ai.t, pad.t)) <= (pad.lengthMeters * 0.5 + 1.5) / totalLengthMeters) {
         if (Math.abs(ai.lateral - pad.lateralCenter) <= pad.widthMeters * 0.5 + 1.0) {
           ai.boostTimer = Math.max(ai.boostTimer, 1.35);
           ai.padCooldown = 0.8;
-          aiHitPad = true;
           break;
-        }
-      }
-    }
-    if (!aiHitPad && track.splitSection) {
-      const pad = track.splitSection.shortcutBoostPad;
-      if (Math.abs(wrappedDeltaT(ai.t, pad.t)) <= (pad.lengthMeters * 0.5 + 1.5) / totalLengthMeters) {
-        if (Math.abs(ai.lateral - pad.lateralCenter) <= pad.widthMeters * 0.5 + 1.0) {
-          ai.boostTimer = Math.max(ai.boostTimer, 1.45);
-          ai.padCooldown = 0.8;
         }
       }
     }

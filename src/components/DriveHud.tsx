@@ -361,6 +361,8 @@ export function DriveHud({
         progressT={telemetry.t}
         boosting={telemetry.boosting}
         isTouchDevice={isTouchDevice}
+        onShortcut={telemetry.onShortcut}
+        shortcutU={telemetry.shortcutU}
         rivals={telemetry.rivals}
         trackAdapter={trackAdapter}
       />
