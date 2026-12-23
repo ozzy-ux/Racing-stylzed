@@ -2,58 +2,14 @@ import * as THREE from 'three';
 import { POWER_UPS, PowerUpType, POWER_UP_ORDER } from './raceSystem';
 
 /**
- * Draws a crystal-clear, high-contrast 256x256 Blur-style power-up medallion texture.
- * Always rendered on a billboard Sprite facing the driver so every item is 100% legible at 250+ km/h.
+ * Draws the shared high-contrast Blur-style power-up vector glyph centered at (0, 0).
  */
-function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const meta = POWER_UPS[type];
-  const cx = size / 2;
-  const cy = 104;
-  const r = 74;
-
-  ctx.clearRect(0, 0, size, size);
-
-  // Soft outer colored glow halo
-  const halo = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r * 1.45);
-  halo.addColorStop(0, `${meta.hex}88`);
-  halo.addColorStop(0.55, `${meta.hex}2e`);
-  halo.addColorStop(1, `${meta.hex}00`);
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 1.45, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Solid dark slate circular medallion for unmistakable contrast against sky, crystals, or road
-  const bg = ctx.createRadialGradient(cx, cy - 22, 10, cx, cy, r);
-  bg.addColorStop(0, '#1e293b');
-  bg.addColorStop(1, '#070e1f');
-  ctx.fillStyle = bg;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Crisp glowing outer color ring
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = meta.hex;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 3, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Subtle inner bright rim highlight
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = `${meta.accentHex}cc`;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 11, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Ultra-clear bold vector icon matching DriveHud Lucide icons 1:1
+function drawPowerUpGlyph(
+  ctx: CanvasRenderingContext2D,
+  type: PowerUpType,
+  meta: { hex: string; accentHex: string }
+): void {
   ctx.save();
-  ctx.translate(cx, cy);
   ctx.fillStyle = meta.hex;
   ctx.strokeStyle = meta.hex;
   ctx.lineCap = 'round';
@@ -61,7 +17,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
 
   switch (type) {
     case 'nitro': {
-      // Bold stacked forward boost flame / double chevron
       ctx.beginPath();
       ctx.moveTo(0, -40);
       ctx.lineTo(34, 2);
@@ -85,7 +40,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
     case 'shunt': {
-      // Unmistakable crimson targeting crosshair
       ctx.lineWidth = 9;
       ctx.beginPath();
       ctx.arc(0, 0, 28, 0, Math.PI * 2);
@@ -103,7 +57,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
     case 'bolt': {
-      // Bold iconic golden-amber lightning bolt
       ctx.beginPath();
       ctx.moveTo(10, -44);
       ctx.lineTo(-26, 6);
@@ -119,7 +72,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
     case 'barge': {
-      // Outward shockwave repulsion pulse
       ctx.fillStyle = meta.accentHex;
       ctx.beginPath();
       ctx.arc(0, 0, 13, 0, Math.PI * 2);
@@ -141,7 +93,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
     case 'mine': {
-      // Bold naval spiked bomb
       ctx.beginPath();
       ctx.arc(0, 2, 24, 0, Math.PI * 2);
       ctx.fill();
@@ -164,7 +115,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
     case 'shield': {
-      // Solid faceted ice-cyan kite shield
       ctx.beginPath();
       ctx.moveTo(0, -40);
       ctx.lineTo(34, -24);
@@ -174,7 +124,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       ctx.lineTo(-34, -24);
       ctx.closePath();
       ctx.fill();
-      // Left glossy highlight half
       ctx.fillStyle = meta.accentHex;
       ctx.beginPath();
       ctx.moveTo(0, -32);
@@ -186,7 +135,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
     case 'repair': {
-      // Crisp emerald medical cross
       ctx.fillRect(-13, -38, 26, 76);
       ctx.fillRect(-38, -13, 76, 26);
       ctx.fillStyle = meta.accentHex;
@@ -195,7 +143,6 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
     case 'shock': {
-      // Electric blue EMP tower + broadcast rings
       ctx.lineWidth = 7.5;
       for (const rad of [20, 34]) {
         ctx.beginPath();
@@ -219,6 +166,58 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
       break;
     }
   }
+  ctx.restore();
+}
+
+/**
+ * Draws a crystal-clear, high-contrast 256x256 Blur-style power-up medallion texture.
+ * Always rendered on a billboard Sprite facing the driver so every item is 100% legible at 250+ km/h.
+ */
+function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const meta = POWER_UPS[type];
+  const cx = size / 2;
+  const cy = 104;
+  const r = 74;
+
+  ctx.clearRect(0, 0, size, size);
+
+  const halo = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r * 1.45);
+  halo.addColorStop(0, `${meta.hex}88`);
+  halo.addColorStop(0.55, `${meta.hex}2e`);
+  halo.addColorStop(1, `${meta.hex}00`);
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 1.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  const bg = ctx.createRadialGradient(cx, cy - 22, 10, cx, cy, r);
+  bg.addColorStop(0, '#1e293b');
+  bg.addColorStop(1, '#070e1f');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = meta.hex;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 3, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = `${meta.accentHex}cc`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 11, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  drawPowerUpGlyph(ctx, type, meta);
   ctx.restore();
 
   // High-contrast uppercase label pill right below medallion (e.g. "NITRO", "SHIELD")
@@ -253,6 +252,104 @@ function createPickupBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Sleek icon-only medallion texture for the car's rear Blur-style diegetic power-up rack.
+ */
+function createRackBadgeTexture(type: PowerUpType): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const meta = POWER_UPS[type];
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = 82;
+
+  ctx.clearRect(0, 0, size, size);
+
+  const halo = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r * 1.48);
+  halo.addColorStop(0, `${meta.hex}aa`);
+  halo.addColorStop(0.55, `${meta.hex}36`);
+  halo.addColorStop(1, `${meta.hex}00`);
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 1.48, 0, Math.PI * 2);
+  ctx.fill();
+
+  const bg = ctx.createRadialGradient(cx, cy - 26, 8, cx, cy, r);
+  bg.addColorStop(0, '#1e293b');
+  bg.addColorStop(1, '#060c1b');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = meta.hex;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 4, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = `${meta.accentHex}dd`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 14, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1.12, 1.12);
+  drawPowerUpGlyph(ctx, type, meta);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createSelectionRingTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const c = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 12;
+
+  // Four crisp segmented HUD-like targeting arcs around the armed slot
+  const seg = Math.PI * 0.34;
+  for (let i = 0; i < 4; i++) {
+    const start = i * (Math.PI * 0.5) - seg * 0.5;
+    ctx.beginPath();
+    ctx.arc(c, c, 96, start, start + seg);
+    ctx.stroke();
+  }
+
+  // Subtle bright cardinal ticks
+  ctx.lineWidth = 8;
+  for (const a of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+    ctx.beginPath();
+    ctx.moveTo(c + Math.cos(a) * 102, c + Math.sin(a) * 102);
+    ctx.lineTo(c + Math.cos(a) * 119, c + Math.sin(a) * 119);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   return tex;
 }
 
@@ -597,4 +694,176 @@ export function createLockOnReticle(): THREE.Sprite {
   sprite.visible = false;
   sprite.renderOrder = 12;
   return sprite;
+}
+
+export interface RearPowerUpRack {
+  group: THREE.Group;
+  update: (
+    slots: readonly PowerUpType[],
+    selectedIndex: number,
+    shuntLocked: boolean,
+    visible: boolean,
+    time: number,
+    dt: number
+  ) => void;
+  dispose: () => void;
+}
+
+/**
+ * Blur-style diegetic 3D power-up rack floating directly behind the player's rear bumper.
+ * The armed slot centers prominently above the spoiler with a rotating selection ring;
+ * up to 2 held reserve items fan neatly to the left and right.
+ * Note: car rig local basis uses +Z forward, +Y up, +X left.
+ */
+export function createRearPowerUpRack(): RearPowerUpRack {
+  const group = new THREE.Group();
+  group.name = 'RearPowerUpRack';
+
+  const textures = new Map<PowerUpType, THREE.CanvasTexture>();
+  const ringTex = createSelectionRingTexture();
+  for (const type of POWER_UP_ORDER) {
+    textures.set(type, createRackBadgeTexture(type));
+  }
+
+  const slotSprites: THREE.Sprite[] = [];
+  const slotMats: THREE.SpriteMaterial[] = [];
+  const slotLastPos = [
+    new THREE.Vector3(0, 2.05, -2.38),
+    new THREE.Vector3(-1.18, 1.82, -2.18),
+    new THREE.Vector3(1.18, 1.82, -2.18),
+  ];
+  const slotLastScale = [1.0, 0.72, 0.72];
+  const slotPrevType: Array<PowerUpType | null> = [null, null, null];
+
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: textures.get('nitro')!,
+      transparent: true,
+      depthWrite: false,
+      opacity: 1,
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.visible = false;
+    sp.renderOrder = 9;
+    sp.position.copy(slotLastPos[i]);
+    sp.scale.set(slotLastScale[i], slotLastScale[i], 1);
+    group.add(sp);
+    slotSprites.push(sp);
+    slotMats.push(mat);
+  }
+
+  const ringMat = new THREE.SpriteMaterial({
+    map: ringTex,
+    color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    opacity: 0.92,
+  });
+  const ringSprite = new THREE.Sprite(ringMat);
+  ringSprite.visible = false;
+  ringSprite.renderOrder = 8;
+  ringSprite.position.set(0, 2.08, -2.44);
+  ringSprite.scale.set(1.52, 1.52, 1);
+  group.add(ringSprite);
+
+  const _tgtPos = new THREE.Vector3();
+
+  const update = (
+    slots: readonly PowerUpType[],
+    selectedIndex: number,
+    shuntLocked: boolean,
+    visible: boolean,
+    time: number,
+    dt: number
+  ) => {
+    const count = Math.min(3, slots.length);
+    group.visible = visible && count > 0;
+    if (!group.visible) {
+      ringSprite.visible = false;
+      for (let i = 0; i < 3; i++) {
+        slotSprites[i].visible = false;
+        slotPrevType[i] = null;
+      }
+      return;
+    }
+
+    const sel = Math.max(0, Math.min(count - 1, selectedIndex));
+    const damp = 1 - Math.exp(-13 * Math.min(0.1, Math.max(0.001, dt)));
+
+    for (let i = 0; i < 3; i++) {
+      const sp = slotSprites[i];
+      const mat = slotMats[i];
+      if (i >= count) {
+        sp.visible = false;
+        slotPrevType[i] = null;
+        continue;
+      }
+
+      const itemType = slots[i];
+      const meta = POWER_UPS[itemType];
+      const isSelected = i === sel;
+      const isNew = slotPrevType[i] !== itemType;
+      slotPrevType[i] = itemType;
+
+      mat.map = textures.get(itemType)!;
+      mat.opacity = isSelected ? 1.0 : 0.82;
+      sp.renderOrder = isSelected ? 10 : 9;
+
+      // Relative slot order around the armed center slot: 0 = center, +1 = right (-X), -1 = left (+X)
+      const bob = Math.sin(time * 3.6 + i * 1.45) * 0.055;
+      let tx = 0;
+      let ty = 2.04;
+      let tz = -2.38;
+      let ts = 1.08;
+
+      if (isSelected) {
+        tx = 0;
+        ty = count === 1 ? 2.04 : 2.1;
+        tz = count === 1 ? -2.36 : -2.44;
+        ts = 1.1 + (shuntLocked && itemType === 'shunt' ? Math.sin(time * 12) * 0.06 : 0);
+      } else {
+        const rel = (i - sel + count) % count;
+        // With 2 items, reserve sits on the driver's right (-X); with 3, next on right (-X) and prev on left (+X)
+        const sideRight = rel === 1;
+        tx = sideRight ? -1.18 : 1.18;
+        ty = 1.82;
+        tz = -2.14;
+        ts = 0.72;
+      }
+
+      _tgtPos.set(tx, ty + bob, tz);
+      if (isNew || !sp.visible) {
+        slotLastPos[i].copy(_tgtPos);
+        slotLastScale[i] = ts * 0.35; // snappy pop-in when picked up
+      } else {
+        slotLastPos[i].lerp(_tgtPos, damp);
+      }
+      slotLastScale[i] = THREE.MathUtils.lerp(slotLastScale[i], ts, damp);
+
+      sp.position.copy(slotLastPos[i]);
+      sp.scale.set(slotLastScale[i], slotLastScale[i], 1);
+      sp.visible = true;
+
+      if (isSelected) {
+        const lockHot = shuntLocked && itemType === 'shunt';
+        ringSprite.visible = true;
+        ringSprite.position.set(slotLastPos[i].x, slotLastPos[i].y, slotLastPos[i].z - 0.04);
+        const rPulse = 1.48 + Math.sin(time * (lockHot ? 12 : 4.2)) * (lockHot ? 0.14 : 0.05);
+        ringSprite.scale.set(rPulse, rPulse, 1);
+        ringMat.color.setHex(lockHot ? 0xff3b5c : meta.color);
+        ringMat.opacity = lockHot ? 1.0 : 0.88;
+        ringMat.rotation += dt * (lockHot ? 2.4 : 0.85);
+      }
+    }
+  };
+
+  const dispose = () => {
+    textures.forEach((t) => t.dispose());
+    ringTex.dispose();
+    slotMats.forEach((m) => m.dispose());
+    ringMat.dispose();
+  };
+
+  return { group, update, dispose };
 }

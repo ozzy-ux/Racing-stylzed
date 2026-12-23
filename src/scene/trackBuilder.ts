@@ -237,10 +237,10 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
     color: 0xffffff,
     map: textures.roadAlbedo,
     bumpMap: textures.roadBump,
-    bumpScale: 0.22,
-    emissive: 0xd9c3a3,
+    bumpScale: 0.14,
+    emissive: 0x9b9485,
     emissiveMap: textures.roadAlbedo,
-    emissiveIntensity: 0.26,
+    emissiveIntensity: 0.14,
   });
   materials.push(roadMat);
 
@@ -1466,27 +1466,29 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
     if (isRain) {
       roadMat.map = textures.rainforestRoadAlbedo;
       roadMat.bumpMap = textures.rainforestRoadBump;
-      roadMat.bumpScale = 0.28;
-      roadMat.emissive.setHex(0x3a6e64);
+      roadMat.bumpScale = 0.14;
+      roadMat.emissive.setHex(0xb8b2a4);
       roadMat.emissiveMap = textures.rainforestRoadAlbedo;
-      roadMat.emissiveIntensity = 0.34;
+      roadMat.emissiveIntensity = 0.18;
 
       deckMat.map = textures.rainforestDeckSideAlbedo;
-      deckMat.emissive.setHex(0x1f4034);
+      deckMat.emissive.setHex(0x6e6a5c);
       deckMat.emissiveMap = textures.rainforestDeckSideAlbedo;
-      deckMat.emissiveIntensity = 0.26;
+      deckMat.emissiveIntensity = 0.18;
     } else {
       roadMat.map = textures.roadAlbedo;
       roadMat.bumpMap = textures.roadBump;
-      roadMat.bumpScale = 0.22;
-      roadMat.emissive.setHex(0xd9c3a3);
+      roadMat.bumpScale = 0.14;
+      roadMat.emissive.setHex(
+        mood === 'starlight' ? 0x62809e : mood === 'twilight' ? 0x9d8f9e : 0xb0a99c
+      );
       roadMat.emissiveMap = textures.roadAlbedo;
-      roadMat.emissiveIntensity = 0.26;
+      roadMat.emissiveIntensity = mood === 'starlight' ? 0.28 : mood === 'daybreak' ? 0.1 : 0.18;
 
       deckMat.map = textures.deckSideAlbedo;
-      deckMat.emissive.setHex(0x9b8060);
+      deckMat.emissive.setHex(mood === 'starlight' ? 0x455873 : 0x8f7a62);
       deckMat.emissiveMap = textures.deckSideAlbedo;
-      deckMat.emissiveIntensity = 0.26;
+      deckMat.emissiveIntensity = 0.2;
     }
     if (mood === 'rainforest') {
       chevBaseColor.value.setHex(0x00d9b8);

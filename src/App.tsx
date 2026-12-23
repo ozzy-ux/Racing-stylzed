@@ -33,9 +33,9 @@ function readInitialMood(): LightingMood {
 }
 
 function readInitialDriver(): string {
-  if (typeof window === 'undefined') return 'fox';
+  if (typeof window === 'undefined') return 'crimson';
   const param = new URLSearchParams(window.location.search).get('driver');
-  return param || 'fox';
+  return param || 'crimson';
 }
 
 const TOUR_ORDER: CameraMode[] = ['overview', 'overpass', 'arch', 'waterfall', 'flythrough'];
@@ -247,7 +247,7 @@ export default function App() {
         <p className="hud-text-shadow mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-100/95 sm:gap-2 sm:text-xs">
           <span className="font-mono-tabular">{kmLabel} km</span>
           <span aria-hidden="true">·</span>
-          <span>Voxel Sky Track</span>
+          <span>Sky Circuit</span>
           <span aria-hidden="true">·</span>
           <span className="font-mono-tabular">{elevLabel}m elevation</span>
         </p>

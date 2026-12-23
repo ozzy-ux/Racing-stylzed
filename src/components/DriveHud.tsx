@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import {
   Bomb,
@@ -6,11 +6,11 @@ import {
   ChevronRight,
   Crosshair,
   Flame,
+  Palette,
   Radio,
   RotateCcw,
   Shield,
   Trophy,
-  Users,
   Volume2,
   VolumeX,
   Waves,
@@ -19,10 +19,9 @@ import {
 } from 'lucide-react';
 import { DriveTelemetry, PowerUpActions } from '../scene/SkyTrackViewport';
 import { DRIVE_CONSTANTS, DriveInput, getDriftTier } from '../scene/drivePhysics';
-import { VOXEL_ANIMALS } from '../scene/voxelCharacters';
+import { CAR_PAINTS } from '../scene/carModel';
 import {
   getPlayerPositionOrdinal,
-  MAX_INVENTORY_SLOTS,
   POWER_UPS,
   PowerUpType,
 } from '../scene/raceSystem';
@@ -83,6 +82,10 @@ export function DriveHud({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [held, setHeld] = useState({ left: false, right: false, gas: false, brakeDrift: false });
+  const steerPointerIdRef = useRef<number | null>(null);
+  const steerPadRef = useRef<HTMLDivElement | null>(null);
+  const heldRef = useRef(held);
+  heldRef.current = held;
 
   useEffect(() => {
     const mq = window.matchMedia?.('(pointer: coarse)');
@@ -92,9 +95,10 @@ export function DriveHud({
     return () => mq?.removeEventListener?.('change', check);
   }, []);
 
-  const currentDriver = VOXEL_ANIMALS.find((a) => a.id === driverId) ?? VOXEL_ANIMALS[0];
+  const currentDriver = CAR_PAINTS.find((c) => c.id === driverId) ?? CAR_PAINTS[0];
 
   const syncTouch = (next: typeof held) => {
+    heldRef.current = next;
     setHeld(next);
     touchInputRef.current.steer = (next.right ? 1 : 0) - (next.left ? 1 : 0);
     touchInputRef.current.throttle = next.gas ? 1 : 0;
@@ -103,21 +107,63 @@ export function DriveHud({
     touchInputRef.current.brakeOrDrift = next.brakeDrift;
   };
 
-  const makePadHandlers = (key: keyof typeof held) => ({
+  const applySteerFromClientX = (clientX: number) => {
+    const el = steerPadRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const isLeft = clientX < rect.left + rect.width * 0.5;
+    const cur = heldRef.current;
+    if (cur.left === isLeft && cur.right === !isLeft) return;
+    syncTouch({ ...cur, left: isLeft, right: !isLeft });
+  };
+
+  const clearSteer = (pointerId?: number) => {
+    if (pointerId !== undefined && steerPointerIdRef.current !== pointerId) return;
+    steerPointerIdRef.current = null;
+    const cur = heldRef.current;
+    if (!cur.left && !cur.right) return;
+    syncTouch({ ...cur, left: false, right: false });
+  };
+
+  const steerPadHandlers = {
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      steerPointerIdRef.current = e.pointerId;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      applySteerFromClientX(e.clientX);
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+      if (steerPointerIdRef.current !== e.pointerId) return;
+      e.preventDefault();
+      applySteerFromClientX(e.clientX);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      clearSteer(e.pointerId);
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => {
+      clearSteer(e.pointerId);
+    },
+    onLostPointerCapture: (e: React.PointerEvent<HTMLDivElement>) => {
+      clearSteer(e.pointerId);
+    },
+  };
+
+  const makePadHandlers = (key: 'gas' | 'brakeDrift') => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      syncTouch({ ...held, [key]: true });
+      syncTouch({ ...heldRef.current, [key]: true });
     },
     onPointerUp: (e: React.PointerEvent) => {
       e.preventDefault();
-      syncTouch({ ...held, [key]: false });
+      syncTouch({ ...heldRef.current, [key]: false });
     },
     onPointerCancel: () => {
-      syncTouch({ ...held, [key]: false });
+      syncTouch({ ...heldRef.current, [key]: false });
     },
     onLostPointerCapture: () => {
-      syncTouch({ ...held, [key]: false });
+      syncTouch({ ...heldRef.current, [key]: false });
     },
   });
 
@@ -322,7 +368,7 @@ export function DriveHud({
             type="button"
             onClick={() => setPickerOpen((p) => !p)}
             aria-expanded={pickerOpen}
-            aria-label="Choose driver character"
+            aria-label="Choose car color"
             className="flex items-center gap-2 rounded-lg border border-white/14 bg-[#0b1224]/90 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#13203d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
           >
             <span
@@ -331,25 +377,25 @@ export function DriveHud({
               aria-hidden="true"
             />
             <span>{currentDriver.name}</span>
-            <Users className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            <Palette className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
           </button>
 
           {pickerOpen && (
             <div
               role="listbox"
-              aria-label="Voxel Zoo drivers"
+              aria-label="Car paint colors"
               className="absolute right-0 top-full mt-2 grid w-[240px] grid-cols-2 gap-1 rounded-xl border border-white/14 bg-[#0b1224]/95 p-2 shadow-2xl shadow-black/60"
             >
-              {VOXEL_ANIMALS.map((animal) => {
-                const active = animal.id === driverId;
+              {CAR_PAINTS.map((paint) => {
+                const active = paint.id === driverId;
                 return (
                   <button
-                    key={animal.id}
+                    key={paint.id}
                     type="button"
                     role="option"
                     aria-selected={active}
                     onClick={() => {
-                      onSelectDriver(animal.id);
+                      onSelectDriver(paint.id);
                       setPickerOpen(false);
                     }}
                     className={`flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
@@ -360,10 +406,10 @@ export function DriveHud({
                   >
                     <span
                       className="h-3 w-3 shrink-0 rounded-sm border border-black/25"
-                      style={{ backgroundColor: hexColor(animal.primaryColor) }}
+                      style={{ backgroundColor: hexColor(paint.primaryColor) }}
                       aria-hidden="true"
                     />
-                    <span className="truncate">{animal.name}</span>
+                    <span className="truncate">{paint.name}</span>
                   </button>
                 );
               })}
@@ -496,99 +542,18 @@ export function DriveHud({
         </div>
       </div>
 
-      {/* Blur-Style 3-Slot Power-Up Tray & Subtle Event Toast */}
-      <div
-        className={`pointer-events-none fixed left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-2 ${
-          isTouchDevice ? 'top-3' : 'bottom-[106px]'
-        }`}
-      >
-        {telemetry.eventToast && (
+      {/* Subtle Event Toast (items now float diegetically behind the car like Blur) */}
+      {telemetry.eventToast && (
+        <div
+          className={`pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 ${
+            isTouchDevice ? 'top-3' : 'bottom-[108px]'
+          }`}
+        >
           <div className="hud-text-shadow rounded-full border border-white/18 bg-[#0b1224]/88 px-3 py-0.5 font-display text-[11px] font-bold tracking-widest text-white uppercase shadow-lg">
             {telemetry.eventToast}
           </div>
-        )}
-
-        <div
-          role="group"
-          aria-label="Power-up inventory"
-          className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/14 bg-[#0b1224]/88 p-1.5 shadow-xl shadow-black/45"
-        >
-          {Array.from({ length: MAX_INVENTORY_SLOTS }).map((_, idx) => {
-            const itemType = telemetry.inventory[idx] ?? null;
-            const meta = itemType ? POWER_UPS[itemType] : null;
-            const selected = itemType !== null && idx === telemetry.selectedSlot;
-            return (
-              <button
-                key={idx}
-                type="button"
-                disabled={!itemType}
-                title={
-                  meta
-                    ? selected
-                      ? `Fire ${meta.label} (E)`
-                      : `Cycle to ${meta.label} (Q)`
-                    : 'Empty pickup slot'
-                }
-                aria-label={meta ? `${meta.label} power-up${selected ? ', active' : ''}` : 'Empty slot'}
-                onClick={() => {
-                  if (!itemType) return;
-                  if (selected) {
-                    powerUpActionRef.current?.fire();
-                  } else {
-                    const diff = idx - telemetry.selectedSlot;
-                    powerUpActionRef.current?.cycle(diff >= 0 ? 1 : -1);
-                  }
-                }}
-                className={`relative flex items-center justify-center rounded-lg border transition-all ${
-                  isTouchDevice ? 'h-9 w-9' : 'h-11 w-11'
-                } ${
-                  selected && meta
-                    ? 'scale-105 bg-white/15 shadow-lg'
-                    : meta
-                      ? 'border-white/20 bg-white/5 hover:bg-white/12'
-                      : 'border-white/8 bg-white/[0.02]'
-                }`}
-                style={
-                  meta
-                    ? {
-                        borderColor: selected ? meta.hex : `${meta.hex}55`,
-                        color: meta.hex,
-                        boxShadow: selected ? `0 0 14px ${meta.hex}44` : undefined,
-                      }
-                    : undefined
-                }
-              >
-                {meta ? (
-                  <PowerUpIcon type={meta.type} className="h-5 w-5" />
-                ) : (
-                  <span className="h-1.5 w-1.5 rounded-full bg-white/15" aria-hidden="true" />
-                )}
-                {selected && itemType === 'shunt' && telemetry.shuntLocked && (
-                  <span className="absolute -top-2 rounded bg-rose-500 px-1 font-display text-[8px] font-black leading-tight tracking-wider text-white uppercase shadow-sm">
-                    Lock
-                  </span>
-                )}
-                {selected && !isTouchDevice && (
-                  <span className="absolute -bottom-1.5 rounded bg-[#071022] px-1 font-mono-tabular text-[9px] font-bold leading-tight text-white ring-1 ring-white/25">
-                    E
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          {!isTouchDevice && telemetry.inventory.length > 1 && (
-            <button
-              type="button"
-              onClick={() => powerUpActionRef.current?.cycle(1)}
-              aria-label="Cycle active power-up (Q)"
-              className="ml-0.5 flex h-8 w-7 items-center justify-center rounded-md border border-white/12 bg-white/5 font-mono-tabular text-[10px] font-bold text-slate-300 transition-colors hover:bg-white/12 hover:text-white"
-            >
-              Q
-            </button>
-          )}
         </div>
-      </div>
+      )}
 
       {/* Subtle desktop key hint */}
       {!isTouchDevice && (
@@ -603,68 +568,68 @@ export function DriveHud({
         const activeMeta = activeType ? POWER_UPS[activeType] : null;
         return (
           <>
-            {/* Dedicated single-tap Use Item button right above steering arrows */}
-            <div className="pointer-events-auto fixed bottom-[98px] left-4 z-20 pl-[env(safe-area-inset-left,0px)]">
-              <button
-                type="button"
-                disabled={!activeMeta}
-                aria-label={activeMeta ? `Use ${activeMeta.label}` : 'No power-up available'}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  if (activeMeta) powerUpActionRef.current?.fire();
-                }}
-                className={`relative flex h-16 min-w-[138px] touch-none select-none items-center justify-center gap-2 rounded-2xl border px-3.5 font-display text-xs font-bold uppercase tracking-wider transition-all active:scale-95 ${
-                  activeMeta
-                    ? 'bg-[#0b1224]/92 shadow-xl'
-                    : 'border-white/12 bg-[#0b1224]/55 text-slate-400/70'
-                }`}
-                style={
-                  activeMeta
-                    ? {
-                        borderColor: activeMeta.hex,
-                        color: activeMeta.hex,
-                        boxShadow: `0 0 18px ${activeMeta.hex}44`,
-                      }
-                    : undefined
-                }
-              >
-                {activeMeta ? (
-                  <>
-                    <PowerUpIcon type={activeMeta.type} className="h-5 w-5 shrink-0" />
-                    <span>{activeMeta.label}</span>
-                    {telemetry.inventory.length > 1 && (
-                      <span className="ml-0.5 rounded bg-white/14 px-1.5 py-0.5 font-mono-tabular text-[10px] text-white">
-                        ×{telemetry.inventory.length}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <span>No Item</span>
+            {/* Minimal touch trigger to fire/cycle items shown on the back of the car */}
+            {activeMeta && (
+              <div className="pointer-events-auto fixed bottom-[124px] left-[max(0.75rem,env(safe-area-inset-left,0px))] z-20 flex items-center gap-2 sm:bottom-[140px]">
+                <button
+                  type="button"
+                  aria-label={`Use ${activeMeta.label}`}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    powerUpActionRef.current?.fire();
+                  }}
+                  className="flex h-12 touch-none select-none items-center justify-center gap-1.5 rounded-xl border bg-[#0b1224]/92 px-3.5 font-display text-xs font-bold uppercase tracking-wider shadow-xl transition-transform active:scale-95"
+                  style={{
+                    borderColor: activeMeta.hex,
+                    color: activeMeta.hex,
+                    boxShadow: `0 0 16px ${activeMeta.hex}44`,
+                  }}
+                >
+                  <PowerUpIcon type={activeMeta.type} className="h-4 w-4 shrink-0" />
+                  <span>Use</span>
+                </button>
+                {telemetry.inventory.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label="Next item"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      powerUpActionRef.current?.cycle(1);
+                    }}
+                    className="flex h-12 w-12 touch-none select-none items-center justify-center rounded-xl border border-white/20 bg-[#0b1224]/88 font-display text-[11px] font-bold uppercase text-white transition-transform active:scale-95"
+                  >
+                    Next
+                  </button>
                 )}
-              </button>
-            </div>
+              </div>
+            )}
 
-            <div className="pointer-events-auto fixed bottom-5 left-4 z-20 flex items-center gap-2.5 pl-[env(safe-area-inset-left,0px)]">
-              <button
-                type="button"
+            {/* Large zero-gap unified slide-steer pad (drag thumb freely left/right without missing) */}
+            <div
+              ref={steerPadRef}
+              role="group"
+              aria-label="Steering controls"
+              {...steerPadHandlers}
+              className="pointer-events-auto fixed bottom-4 left-[max(0.75rem,env(safe-area-inset-left,0px))] z-20 flex touch-none select-none overflow-hidden rounded-3xl border border-white/22 bg-[#0b1224]/82 shadow-2xl shadow-black/45"
+            >
+              <div
                 aria-label="Steer left"
-                {...makePadHandlers('left')}
-                className={`flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/20 transition-colors ${
-                  held.left ? 'bg-cyan-400/90 text-[#071022]' : 'bg-[#0b1224]/82 text-white'
+                aria-pressed={held.left}
+                className={`flex h-24 w-24 items-center justify-center border-r border-white/14 transition-colors sm:h-28 sm:w-28 ${
+                  held.left ? 'bg-cyan-400/90 text-[#071022]' : 'text-white'
                 }`}
               >
-                <ChevronLeft className="h-8 w-8" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+                <ChevronLeft className="h-11 w-11" strokeWidth={2.5} aria-hidden="true" />
+              </div>
+              <div
                 aria-label="Steer right"
-                {...makePadHandlers('right')}
-                className={`flex h-16 w-16 touch-none select-none items-center justify-center rounded-2xl border border-white/20 transition-colors ${
-                  held.right ? 'bg-cyan-400/90 text-[#071022]' : 'bg-[#0b1224]/82 text-white'
+                aria-pressed={held.right}
+                className={`flex h-24 w-24 items-center justify-center transition-colors sm:h-28 sm:w-28 ${
+                  held.right ? 'bg-cyan-400/90 text-[#071022]' : 'text-white'
                 }`}
               >
-                <ChevronRight className="h-8 w-8" aria-hidden="true" />
-              </button>
+                <ChevronRight className="h-11 w-11" strokeWidth={2.5} aria-hidden="true" />
+              </div>
             </div>
 
           <div className="pointer-events-auto fixed bottom-5 right-4 z-20 flex items-end gap-3 pr-[env(safe-area-inset-right,0px)]">

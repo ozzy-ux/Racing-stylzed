@@ -126,11 +126,71 @@ export function consumeSelectedPowerUp(inv: PowerUpInventory): PowerUpType | nul
   return used;
 }
 
+export type AiPersonality = 'bruiser' | 'ace' | 'tactician' | 'wildcard';
+
+export interface AiPersonalityProfile {
+  id: AiPersonality;
+  /** Tendency to squeeze/block nearby rivals (0..1) */
+  aggression: number;
+  /** Priority boost for grabbing power-ups over pure apex line (0..1) */
+  itemBias: number;
+  /** Corner speed retention skill (0.85..1.0) */
+  cornerSkill: number;
+  /** Chance per sharp corner check of running briefly wide (0..1) */
+  mistakeRate: number;
+  /** Human-like delay before popping a reactive Shield (seconds) */
+  shieldReactionSec: number;
+}
+
+export const AI_PERSONALITY_PROFILES: Record<AiPersonality, AiPersonalityProfile> = {
+  bruiser: {
+    id: 'bruiser',
+    aggression: 0.9,
+    itemBias: 0.55,
+    cornerSkill: 0.92,
+    mistakeRate: 0.14,
+    shieldReactionSec: 0.3,
+  },
+  ace: {
+    id: 'ace',
+    aggression: 0.42,
+    itemBias: 0.48,
+    cornerSkill: 1.0,
+    mistakeRate: 0.04,
+    shieldReactionSec: 0.2,
+  },
+  tactician: {
+    id: 'tactician',
+    aggression: 0.5,
+    itemBias: 0.92,
+    cornerSkill: 0.95,
+    mistakeRate: 0.08,
+    shieldReactionSec: 0.16,
+  },
+  wildcard: {
+    id: 'wildcard',
+    aggression: 0.72,
+    itemBias: 0.74,
+    cornerSkill: 0.89,
+    mistakeRate: 0.22,
+    shieldReactionSec: 0.36,
+  },
+};
+
+const PERSONALITY_ORDER: readonly AiPersonality[] = [
+  'ace',
+  'bruiser',
+  'tactician',
+  'wildcard',
+  'bruiser',
+];
+
 export interface AiRacerState {
   id: string;
   driverId: string;
   name: string;
   primaryColor: number;
+  personality: AiPersonality;
   t: number;
   lateral: number;
   targetLateral: number;
@@ -151,6 +211,11 @@ export interface AiRacerState {
   fireCooldown: number;
   laneTimer: number;
   padCooldown: number;
+  drafting?: boolean;
+  mistakeTimer?: number;
+  mistakeCheckCooldown?: number;
+  mistakeDir?: -1 | 1;
+  shieldReactionTimer?: number;
   airHeight?: number;
   airVelY?: number;
   airborne?: boolean;
@@ -167,7 +232,7 @@ export function createAiRacers(
   playerDriverId: string
 ): AiRacerState[] {
   const candidates = availableDrivers.filter((d) => d.driverId !== playerDriverId);
-  const paces = [1.06, 1.03, 1.005, 0.985, 0.96];
+  const paces = [1.045, 1.02, 1.0, 0.985, 0.965];
   const gridSlots: Array<{ t: number; lateral: number }> = [
     { t: 0.0175, lateral: 4.5 },
     { t: 0.0185, lateral: -4.5 },
@@ -178,11 +243,13 @@ export function createAiRacers(
 
   return gridSlots.map((slot, i) => {
     const driver = candidates[i % candidates.length];
+    const personality = PERSONALITY_ORDER[i % PERSONALITY_ORDER.length];
     return {
       id: `ai_${i}`,
       driverId: driver.driverId,
       name: driver.name,
       primaryColor: driver.primaryColor,
+      personality,
       t: slot.t,
       lateral: slot.lateral,
       targetLateral: slot.lateral,
@@ -200,9 +267,14 @@ export function createAiRacers(
       lapProgress: slot.t - 0.015,
       hp: MAX_RACER_HP,
       inventory: { slots: [], selectedIndex: 0 },
-      fireCooldown: 1.4 + i * 0.35,
-      laneTimer: 1.2 + i * 0.3,
+      fireCooldown: 0.8 + i * 0.25,
+      laneTimer: 1.0 + i * 0.25,
       padCooldown: 0,
+      drafting: false,
+      mistakeTimer: 0,
+      mistakeCheckCooldown: 2.5 + i * 0.9,
+      mistakeDir: i % 2 === 0 ? 1 : -1,
+      shieldReactionTimer: 0,
       airHeight: 0,
       airVelY: 0,
       airborne: false,
@@ -257,6 +329,161 @@ export function wrappedDeltaT(fromT: number, toT: number): number {
   return d;
 }
 
+export interface AiPowerUpDecision {
+  slotIndex: number;
+  reason: 'reactive_shield' | 'repair' | 'barge' | 'trap' | 'shunt' | 'bolt' | 'nitro' | 'cycle';
+}
+
+/**
+ * Checks whether an active hostile projectile (homing Shunt or aligned Bolt)
+ * is actively threatening the given AI racer.
+ */
+export function hasIncomingThreat(
+  ai: AiRacerState,
+  projectiles: readonly ActiveProjectile[],
+  totalLengthMeters: number
+): boolean {
+  for (let i = 0; i < projectiles.length; i++) {
+    const p = projectiles[i];
+    if (p.ownerId === ai.id) continue;
+    if (p.kind === 'shunt') {
+      if (p.targetId === ai.id) {
+        const dist = trackSpaceDistance(p.t, p.lateral, ai.t, ai.lateral, totalLengthMeters);
+        if (dist < 115) return true;
+      }
+    } else if (p.kind === 'bolt') {
+      const ds = wrappedDeltaT(p.t, ai.t) * totalLengthMeters; // >0 means bolt is behind AI
+      if (ds > 2 && ds < 68 && Math.abs(p.lateral - ai.lateral) < 3.4) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Blur-inspired tactical power-up brain: holds items until situations actually
+ * justify firing (reactive shields, aligned bolts, close barges, pursuer traps,
+ * straightaway nitros) rather than blindly dumping inventory on a timer.
+ */
+export function chooseAiPowerUp(
+  ai: AiRacerState,
+  otherRacers: readonly RaceRacerSnapshot[],
+  projectiles: readonly ActiveProjectile[],
+  trackCurvature: number,
+  totalLengthMeters: number,
+  dt: number
+): AiPowerUpDecision | null {
+  const slots = ai.inventory.slots;
+  if (slots.length === 0) {
+    ai.shieldReactionTimer = 0;
+    return null;
+  }
+
+  const profile = AI_PERSONALITY_PROFILES[ai.personality ?? 'ace'];
+  const fullInv = slots.length >= MAX_INVENTORY_SLOTS;
+
+  // 1. Reactive Shield: detect incoming homing Shunt or aligned Bolt with human reaction delay
+  const threatened = hasIncomingThreat(ai, projectiles, totalLengthMeters);
+  const shieldIdx = slots.indexOf('shield');
+  if (threatened && shieldIdx !== -1 && ai.shieldTimer <= 0.1) {
+    ai.shieldReactionTimer = (ai.shieldReactionTimer ?? 0) + dt;
+    if (ai.shieldReactionTimer >= profile.shieldReactionSec) {
+      ai.shieldReactionTimer = 0;
+      return { slotIndex: shieldIdx, reason: 'reactive_shield' };
+    }
+  } else {
+    ai.shieldReactionTimer = 0;
+  }
+
+  // Respect firing cadence for non-reactive offensive/utility items
+  if (ai.fireCooldown > 0) return null;
+
+  // 2. Repair when hurt (or slightly bruised if inventory is full)
+  const repairIdx = slots.indexOf('repair');
+  if (repairIdx !== -1 && (ai.hp <= 2 || (fullInv && ai.hp < MAX_RACER_HP))) {
+    return { slotIndex: repairIdx, reason: 'repair' };
+  }
+
+  // Scan relative rival geometry once for all tactical checks
+  let closestDist = Infinity;
+  let hasTargetAheadShunt = false;
+  let hasUnshieldedShuntTarget = false;
+  let hasAlignedBoltTarget = false;
+  let hasClosePursuer = false;
+
+  for (let i = 0; i < otherRacers.length; i++) {
+    const r = otherRacers[i];
+    if (r.id === ai.id) continue;
+    const ds = wrappedDeltaT(ai.t, r.t) * totalLengthMeters;
+    const dl = r.lateral - ai.lateral;
+    const dist = Math.hypot(ds, dl);
+    if (dist < closestDist) closestDist = dist;
+
+    if (ds > 3 && ds < 165) {
+      hasTargetAheadShunt = true;
+      if (r.shieldTimer <= 0) hasUnshieldedShuntTarget = true;
+    }
+    if (ds > 4 && ds < 98 && Math.abs(dl) < 3.6 && r.shieldTimer <= 0) {
+      hasAlignedBoltTarget = true;
+    }
+    if (ds < -2.5 && ds > -42 && Math.abs(dl) < 4.8) {
+      hasClosePursuer = true;
+    }
+  }
+
+  // 3. Barge: only trigger when a rival is genuinely inside shockwave range
+  const bargeIdx = slots.indexOf('barge');
+  if (bargeIdx !== -1 && closestDist <= 13.5) {
+    return { slotIndex: bargeIdx, reason: 'barge' };
+  }
+
+  // 4. Mine / Shock traps: drop right in front of a close pursuer (or choke point when full)
+  const mineIdx = slots.indexOf('mine');
+  if (mineIdx !== -1 && hasClosePursuer) {
+    return { slotIndex: mineIdx, reason: 'trap' };
+  }
+  const shockIdx = slots.indexOf('shock');
+  if (shockIdx !== -1 && hasClosePursuer) {
+    return { slotIndex: shockIdx, reason: 'trap' };
+  }
+
+  // 5. Aligned Bolt shot when lined up behind an unshielded rival
+  const boltIdx = slots.indexOf('bolt');
+  if (boltIdx !== -1 && hasAlignedBoltTarget) {
+    return { slotIndex: boltIdx, reason: 'bolt' };
+  }
+
+  // 6. Shunt homing shot when an unshielded rival is within lock range
+  const shuntIdx = slots.indexOf('shunt');
+  if (shuntIdx !== -1 && hasUnshieldedShuntTarget) {
+    return { slotIndex: shuntIdx, reason: 'shunt' };
+  }
+
+  // 7. Nitro on straights / gentle curves (avoid boosting blindly into sharp hairpins)
+  const nitroIdx = slots.indexOf('nitro');
+  if (
+    nitroIdx !== -1 &&
+    ai.boostTimer <= 0.1 &&
+    ai.stunTimer <= 0 &&
+    (Math.abs(trackCurvature) < 0.0085 || fullInv)
+  ) {
+    return { slotIndex: nitroIdx, reason: 'nitro' };
+  }
+
+  // 8. If inventory is completely full, cycle out the best usable item so pickups aren't wasted
+  if (fullInv) {
+    if (shuntIdx !== -1 && hasTargetAheadShunt) return { slotIndex: shuntIdx, reason: 'cycle' };
+    if (boltIdx !== -1) return { slotIndex: boltIdx, reason: 'cycle' };
+    if (mineIdx !== -1) return { slotIndex: mineIdx, reason: 'cycle' };
+    if (shockIdx !== -1) return { slotIndex: shockIdx, reason: 'cycle' };
+    if (shieldIdx !== -1 && ai.shieldTimer <= 0) return { slotIndex: shieldIdx, reason: 'cycle' };
+    return { slotIndex: 0, reason: 'cycle' };
+  }
+
+  return null;
+}
+
 export function stepAiRacer(
   ai: AiRacerState,
   playerLapProgress: number,
@@ -264,12 +491,16 @@ export function stepAiRacer(
   pickups: readonly PickupNode[],
   dt: number,
   totalLengthMeters: number,
-  racingActive: boolean
+  racingActive: boolean,
+  otherRacers: readonly RaceRacerSnapshot[] = []
 ): void {
   if (!racingActive) {
     ai.speed = Math.max(0, ai.speed - 25 * dt);
+    ai.drafting = false;
     return;
   }
+
+  const profile = AI_PERSONALITY_PROFILES[ai.personality ?? 'ace'];
 
   if (ai.boostTimer > 0) ai.boostTimer = Math.max(0, ai.boostTimer - dt);
   if (ai.shieldTimer > 0) ai.shieldTimer = Math.max(0, ai.shieldTimer - dt);
@@ -277,50 +508,112 @@ export function stepAiRacer(
   if (ai.wallHitTimer > 0) ai.wallHitTimer = Math.max(0, ai.wallHitTimer - dt);
   if (ai.fireCooldown > 0) ai.fireCooldown = Math.max(0, ai.fireCooldown - dt);
   if (ai.padCooldown > 0) ai.padCooldown = Math.max(0, ai.padCooldown - dt);
+  if ((ai.mistakeTimer ?? 0) > 0) ai.mistakeTimer = Math.max(0, (ai.mistakeTimer ?? 0) - dt);
+  if ((ai.mistakeCheckCooldown ?? 0) > 0) {
+    ai.mistakeCheckCooldown = Math.max(0, (ai.mistakeCheckCooldown ?? 0) - dt);
+  }
   ai.laneTimer -= dt;
 
   const frame = sampleTrackAt(ai.t);
+  const absCurv = Math.abs(frame.curvature);
 
-  // Aggressive, fair rubber-banding so rivals stay on your bumper and fight for 1st
-  const progressGap = playerLapProgress - ai.lapProgress; // >0 means player is ahead
-  const rubberBand =
-    progressGap >= 0
-      ? Math.min(0.18, progressGap * 1.45)
-      : Math.max(-0.08, progressGap * 0.65);
-  const cornerSlowdown = 1 - Math.min(0.055, Math.abs(frame.curvature) * 5.0);
-  const desiredMax =
-    ai.stunTimer > 0
-      ? DRIVE_CONSTANTS.MAX_SPEED * 0.52
-      : ai.boostTimer > 0
-        ? DRIVE_CONSTANTS.BOOST_MAX_SPEED * 1.0
-        : DRIVE_CONSTANTS.MAX_SPEED * (ai.basePace + rubberBand) * cornerSlowdown;
-
-  const accel = ai.boostTimer > 0 ? 68 : ai.stunTimer > 0 ? 18 : 46;
-  ai.speed += (desiredMax - ai.speed) * Math.min(1, dt * (accel / 18));
-  ai.speed = Math.max(0, Math.min(DRIVE_CONSTANTS.BOOST_MAX_SPEED * 1.02, ai.speed));
-
-  const maxLat = Math.max(2.5, frame.width * 0.5 - 1.9);
-
-  // Steering intelligence: dodge mines -> hit boost pads -> grab pickups -> hug corner apexes
-  if (ai.laneTimer <= 0) {
-    ai.laneTimer = 1.4 + Math.random() * 1.4;
-    const apexBias = Math.abs(frame.curvature) > 0.005 ? Math.sign(frame.curvature) * (maxLat * 0.58) : 0;
-    ai.targetLateral = apexBias + (Math.random() - 0.5) * (maxLat * 0.62);
-  }
-
-  // Target upcoming boost pads aggressively
-  const padLookAheadT = 58 / Math.max(1, totalLengthMeters);
-  for (let i = 0; i < BOOST_PADS.length; i++) {
-    const pad = BOOST_PADS[i];
-    const dtAhead = wrappedDeltaT(ai.t, pad.t);
-    if (dtAhead > 0 && dtAhead < padLookAheadT) {
-      ai.targetLateral = pad.lateralCenter;
-      break;
+  // Occasional human-like corner overshoot mistake on sharp bends (varies by personality)
+  if (
+    !ai.airborne &&
+    ai.stunTimer <= 0 &&
+    (ai.mistakeTimer ?? 0) <= 0 &&
+    (ai.mistakeCheckCooldown ?? 0) <= 0 &&
+    absCurv > 0.011 &&
+    ai.speed > 38
+  ) {
+    ai.mistakeCheckCooldown = 3.2 + Math.random() * 2.4;
+    if (Math.random() < profile.mistakeRate) {
+      ai.mistakeTimer = 0.85 + Math.random() * 0.45;
+      ai.mistakeDir = frame.curvature >= 0 ? -1 : 1; // slide toward outside edge of corner
     }
   }
 
-  // Aim toward nearby pickup if inventory has room
-  const lookAheadT = 48 / Math.max(1, totalLengthMeters);
+  // Slipstream / drafting detection behind any rival straight ahead
+  let isDrafting = false;
+  let overtakeTargetLat: number | null = null;
+  let blockTargetLat: number | null = null;
+  let squeezeOffset = 0;
+
+  const maxLat = Math.max(2.5, frame.width * 0.5 - 1.9);
+  for (let i = 0; i < otherRacers.length; i++) {
+    const other = otherRacers[i];
+    if (other.id === ai.id) continue;
+    const ds = wrappedDeltaT(ai.t, other.t) * totalLengthMeters; // >0 = other is ahead
+    const dl = other.lateral - ai.lateral;
+    const absDl = Math.abs(dl);
+
+    // Slipstream tow when tucked cleanly behind a car ahead
+    if (ds > 6 && ds < 38 && absDl < 2.3 && other.speed > 20) {
+      isDrafting = true;
+    }
+
+    // Overtake slower cars directly ahead instead of clipping through them
+    if (ds > 2.5 && ds < 28 && absDl < 3.4 && ai.speed >= other.speed - 2) {
+      const roomRight = maxLat - other.lateral;
+      const roomLeft = other.lateral - -maxLat;
+      const passDir = roomRight >= roomLeft ? 1 : -1;
+      overtakeTargetLat = other.lateral + passDir * 4.2;
+    }
+
+    // Defensive blocking when a faster rival closes in from behind
+    if (ds < -2.5 && ds > -24 && absDl < 4.8 && other.speed >= ai.speed - 1.5 && profile.aggression >= 0.48) {
+      blockTargetLat = other.lateral * 0.72 + ai.lateral * 0.28;
+    }
+
+    // Wheel-to-wheel side battles: bruisers squeeze gently, cleaner drivers yield slightly
+    if (Math.abs(ds) < 5.5 && absDl < 3.4 && absDl > 0.1) {
+      const sign = dl >= 0 ? 1 : -1; // toward other car
+      if (profile.aggression >= 0.75) {
+        squeezeOffset += sign * 1.15;
+      } else {
+        squeezeOffset -= sign * 1.35;
+      }
+    }
+  }
+  ai.drafting = isDrafting;
+
+  // Softer, fairer Blur-style rubber-banding (rewards clean driving & real wrecks)
+  const progressGap = playerLapProgress - ai.lapProgress; // >0 means player is ahead
+  const rubberBand =
+    progressGap >= 0
+      ? Math.min(0.095, progressGap * 0.72)
+      : Math.max(-0.055, progressGap * 0.42);
+
+  // Corner slowdown reflects genuine curve sharpness and driver cornering skill
+  const cornerPenaltyBase = Math.min(0.14, absCurv * 9.5) * (1.28 - profile.cornerSkill * 0.55);
+  const mistakeSlowdown = (ai.mistakeTimer ?? 0) > 0 ? 0.9 : 1.0;
+  const draftBonus = isDrafting ? 1.045 : 1.0;
+
+  const desiredMax =
+    ai.stunTimer > 0
+      ? DRIVE_CONSTANTS.MAX_SPEED * 0.46
+      : ai.boostTimer > 0
+        ? DRIVE_CONSTANTS.BOOST_MAX_SPEED * 1.0
+        : DRIVE_CONSTANTS.MAX_SPEED *
+          (ai.basePace + rubberBand) *
+          (1 - cornerPenaltyBase) *
+          draftBonus *
+          mistakeSlowdown;
+
+  const accel = ai.boostTimer > 0 ? 66 : ai.stunTimer > 0 ? 16 : isDrafting ? 50 : 44;
+  ai.speed += (desiredMax - ai.speed) * Math.min(1, dt * (accel / 18));
+  ai.speed = Math.max(0, Math.min(DRIVE_CONSTANTS.BOOST_MAX_SPEED * 1.02, ai.speed));
+
+  // Steering priority: base apex/personality line -> pickups -> boost pads -> traffic/blocking -> mines -> jump
+  if (ai.laneTimer <= 0) {
+    ai.laneTimer = 1.2 + Math.random() * 1.3;
+    const apexBias = absCurv > 0.005 ? Math.sign(frame.curvature) * (maxLat * (0.42 + profile.cornerSkill * 0.24)) : 0;
+    const spread = (1.15 - profile.cornerSkill * 0.45) * maxLat * 0.5;
+    ai.targetLateral = apexBias + (Math.random() - 0.5) * spread;
+  }
+
+  // Aim toward nearby pickup if inventory has room (weighted by itemBias personality)
+  const lookAheadT = (42 + profile.itemBias * 20) / Math.max(1, totalLengthMeters);
   if (ai.inventory.slots.length < MAX_INVENTORY_SLOTS) {
     let bestD = Infinity;
     let bestLat: number | null = null;
@@ -329,7 +622,7 @@ export function stepAiRacer(
       if (pk.respawnTimer > 0) continue;
       const dtAhead = wrappedDeltaT(ai.t, pk.t);
       if (dtAhead > 0 && dtAhead < lookAheadT) {
-        const score = dtAhead * totalLengthMeters + Math.abs(pk.lateral - ai.lateral) * 1.1;
+        const score = dtAhead * totalLengthMeters + Math.abs(pk.lateral - ai.lateral) * (1.45 - profile.itemBias * 0.55);
         if (score < bestD) {
           bestD = score;
           bestLat = pk.lateral;
@@ -339,13 +632,39 @@ export function stepAiRacer(
     if (bestLat !== null) ai.targetLateral = bestLat;
   }
 
-  // Dodge armed mines directly in path
+  // Target upcoming boost pads (clean aces commit harder to pads)
+  const padLookAheadT = 56 / Math.max(1, totalLengthMeters);
+  for (let i = 0; i < BOOST_PADS.length; i++) {
+    const pad = BOOST_PADS[i];
+    const dtAhead = wrappedDeltaT(ai.t, pad.t);
+    if (dtAhead > 0 && dtAhead < padLookAheadT) {
+      if (profile.cornerSkill >= 0.94 || Math.abs(pad.lateralCenter - ai.lateral) < 7.5) {
+        ai.targetLateral = pad.lateralCenter;
+      }
+      break;
+    }
+  }
+
+  // Apply traffic awareness (overtaking, defensive blocking, wheel-to-wheel spacing)
+  if (overtakeTargetLat !== null) {
+    ai.targetLateral = overtakeTargetLat;
+  } else if (blockTargetLat !== null) {
+    ai.targetLateral = blockTargetLat;
+  }
+  ai.targetLateral += squeezeOffset;
+
+  // Apply brief overshoot drift during a corner mistake
+  if ((ai.mistakeTimer ?? 0) > 0) {
+    ai.targetLateral = (ai.mistakeDir ?? 1) * maxLat * 0.88;
+  }
+
+  // Dodge armed mines directly in path (highest hazard priority)
   for (let i = 0; i < activeMines.length; i++) {
     const m = activeMines[i];
     if (m.ownerId === ai.id) continue;
     const dtAhead = wrappedDeltaT(ai.t, m.t);
-    if (dtAhead > 0 && dtAhead < 36 / Math.max(1, totalLengthMeters)) {
-      if (Math.abs(ai.lateral - m.lateral) < 3.4) {
+    if (dtAhead > 0 && dtAhead < 38 / Math.max(1, totalLengthMeters)) {
+      if (Math.abs(ai.lateral - m.lateral) < 3.6) {
         ai.targetLateral = m.lateral >= 0 ? -maxLat * 0.65 : maxLat * 0.65;
         break;
       }
@@ -361,7 +680,7 @@ export function stepAiRacer(
   ai.targetLateral = Math.max(-maxLat, Math.min(maxLat, ai.targetLateral));
 
   const latDiff = ai.targetLateral - ai.lateral;
-  const latVel = Math.max(-10.5, Math.min(10.5, latDiff * 2.7));
+  const latVel = Math.max(-10.5, Math.min(10.5, latDiff * 2.65));
   ai.lateral = Math.max(-maxLat, Math.min(maxLat, ai.lateral + latVel * dt));
 
   const targetSteer = Math.max(-0.45, Math.min(0.45, latDiff * 0.08 + frame.curvature * 18));
@@ -369,14 +688,14 @@ export function stepAiRacer(
   ai.headingOffset = Math.max(-0.32, Math.min(0.32, latVel * 0.032));
   const wasDrifting = ai.driftDir !== 0;
   ai.driftDir =
-    !ai.airborne && Math.abs(frame.curvature) > 0.008 && ai.speed > 34
+    !ai.airborne && absCurv > 0.008 && ai.speed > 34
       ? frame.curvature > 0
         ? 1
         : -1
       : 0;
   // Exit drift mini-turbo boost so rivals accelerate out of corners just like players
-  if (wasDrifting && ai.driftDir === 0 && ai.boostTimer <= 0 && ai.stunTimer <= 0) {
-    ai.boostTimer = 0.65;
+  if (wasDrifting && ai.driftDir === 0 && ai.boostTimer <= 0 && ai.stunTimer <= 0 && (ai.mistakeTimer ?? 0) <= 0) {
+    ai.boostTimer = 0.52 + profile.cornerSkill * 0.16;
   }
 
   // Check boost pad overlap for AI too

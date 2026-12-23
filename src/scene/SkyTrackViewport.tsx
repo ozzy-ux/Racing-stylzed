@@ -2,13 +2,14 @@ import { memo, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createProceduralTextures } from './textures';
 import { buildRaceTrack } from './trackBuilder';
 import { buildWorldEnvironment } from './worldBuilder';
 import { createSkyAndLighting, LIGHTING_MOODS, LightingMood } from './skyAndLighting';
 import { getLateralBounds, getTrackMetadata, isInTrackGap, sampleTrackAt, WORLD_SCALE } from './trackMath';
 import { createInitialDriveState, DRIVE_CONSTANTS, DriveInput, stepDrivePhysics } from './drivePhysics';
-import { createVoxelKartRig, VOXEL_ANIMALS, VoxelKartRig } from './voxelCharacters';
+import { CAR_PAINTS, CarRig, createCarRig } from './carModel';
 import { createKartEffects } from './kartEffects';
 import { createRaceAudio } from './raceAudio';
 import {
@@ -16,6 +17,7 @@ import {
   addPickupToInventory,
   AiRacerState,
   BargeWave,
+  chooseAiPowerUp,
   consumeSelectedPowerUp,
   createAiRacers,
   createInitialPickups,
@@ -38,6 +40,7 @@ import {
   createLockOnReticle,
   createPickupVisualSet,
   createProjectileVisual,
+  createRearPowerUpRack,
   createShieldDome,
 } from './pickupVisuals';
 
@@ -271,6 +274,11 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
     renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
     const scene = new THREE.Scene();
+    // Procedural studio environment map gives clearcoat car paint, rims, and tinted glass crisp reflections
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
+    pmremGenerator.dispose();
     const camera = new THREE.PerspectiveCamera(50, width / height, 0.8, 4200);
     // Establishing hero shot framing full figure-8 circuit, Start Gate, central Crystal Sanctum, and glowing waterfalls
     const overviewCamPos = new THREE.Vector3(245 * WORLD_SCALE, 228 * WORLD_SCALE, 388 * WORLD_SCALE);
@@ -321,10 +329,12 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       });
     };
 
-    // Mount active Voxel Zoo kart driver, shield dome, VFX rig, and procedural audio engine
-    let kartRig: VoxelKartRig = createVoxelKartRig(stateRef.current.driverId);
+    // Mount active closed-cabin coupe car, shield dome, VFX rig, and procedural audio engine
+    let kartRig: CarRig = createCarRig(stateRef.current.driverId);
     let playerShieldDome = createShieldDome();
+    const playerRearRack = createRearPowerUpRack();
     kartRig.group.add(playerShieldDome);
+    kartRig.group.add(playerRearRack.group);
     const kartEffects = createKartEffects();
     const audio = createRaceAudio(stateRef.current.muted);
     setMutedFnRef.current = (m: boolean) => audio.setMuted(m);
@@ -351,15 +361,15 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
     const pickupVisuals = createPickupVisualSet(pickupSpawns);
     scene.add(pickupVisuals.group);
 
-    // Mount 5 AI rival karts (never duplicating player driver)
-    const aiRoster = VOXEL_ANIMALS.map((a) => ({
-      driverId: a.id,
-      name: a.name,
-      primaryColor: a.primaryColor,
+    // Mount 5 AI rival coupes (distinct paint colors, never duplicating player color)
+    const aiRoster = CAR_PAINTS.map((c) => ({
+      driverId: c.id,
+      name: c.name,
+      primaryColor: c.primaryColor,
     }));
     interface AiEntity {
       state: AiRacerState;
-      rig: VoxelKartRig;
+      rig: CarRig;
       shieldDome: THREE.Mesh;
       spinTimer: number;
       spinDuration: number;
@@ -381,7 +391,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       clearAiEntities();
       const states = createAiRacers(aiRoster, playerDriverId);
       aiEntities = states.map((st) => {
-        const rig = createVoxelKartRig(st.driverId);
+        const rig = createCarRig(st.driverId);
         const shieldDome = createShieldDome();
         rig.group.add(shieldDome);
         scene.add(rig.group);
@@ -414,6 +424,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
     let liveProjectiles: LiveProjectile[] = [];
     let liveWaves: LiveBargeWave[] = [];
     const _activeMines: ActiveProjectile[] = [];
+    const _activeProjectiles: ActiveProjectile[] = [];
     const combatGroup = new THREE.Group();
     combatGroup.name = 'CombatFX';
     scene.add(combatGroup);
@@ -518,7 +529,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
     };
 
     const getSnapshots = (): RaceRacerSnapshot[] => {
-      const playerMeta = VOXEL_ANIMALS.find((a) => a.id === stateRef.current.driverId) ?? VOXEL_ANIMALS[0];
+      const playerMeta = CAR_PAINTS.find((c) => c.id === stateRef.current.driverId) ?? CAR_PAINTS[0];
       const snaps: RaceRacerSnapshot[] = [
         {
           id: 'player',
@@ -626,8 +637,8 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
         return 'shield';
       }
       ai.hp = Math.max(0, ai.hp - dmg);
-      ai.stunTimer = 0.78;
-      ai.speed *= 0.58;
+      ai.stunTimer = 0.95;
+      ai.speed *= 0.56;
       ai.wallHitTimer = 0.36;
       const kick = pushLat !== 0 ? pushLat : (Math.random() > 0.5 ? 1 : -1) * 2.4;
       const aiMaxLat = Math.max(2.5, af.width * 0.5 - 1.9);
@@ -635,7 +646,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       ent.spinDir = kick >= 0 ? 1 : -1;
       if (ai.hp <= 0) {
         ai.hp = MAX_RACER_HP;
-        ai.stunTimer = 1.25;
+        ai.stunTimer = 1.55;
         ent.spinDuration = 1.28;
         ent.spinTimer = 1.28;
         ent.rebootSpin = true;
@@ -824,14 +835,16 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
     }
 
     const swapDriver = (nextId: string) => {
+      kartRig.group.remove(playerRearRack.group);
       scene.remove(kartRig.group);
       disposeObject3D(playerShieldDome);
       kartRig.dispose();
-      kartRig = createVoxelKartRig(nextId);
+      kartRig = createCarRig(nextId);
       playerShieldDome = createShieldDome();
       kartRig.group.add(playerShieldDome);
+      kartRig.group.add(playerRearRack.group);
       scene.add(kartRig.group);
-      // Avoid duplicating player's chosen animal among AI rivals
+      // Avoid duplicating player's chosen paint color among AI rivals
       if (aiEntities.some((e) => e.state.driverId === nextId)) {
         buildAiEntities(nextId);
       }
@@ -1289,41 +1302,65 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       // Step AI rival racers & combat simulation (held cleanly on grid during 3-2-1 countdown)
       const racingActive = mode === 'drive' && !countdownHold && !raceFinished && !frozenByHitstop;
       _activeMines.length = 0;
+      _activeProjectiles.length = 0;
       for (let i = 0; i < liveProjectiles.length; i++) {
-        if (liveProjectiles[i].data.kind === 'mine') {
-          _activeMines.push(liveProjectiles[i].data);
+        const proj = liveProjectiles[i].data;
+        _activeProjectiles.push(proj);
+        if (proj.kind === 'mine') {
+          _activeMines.push(proj);
         }
       }
+      const allRacers = racingActive ? getSnapshots() : [];
 
       for (let i = 0; i < aiEntities.length; i++) {
         const ent = aiEntities[i];
         if (!frozenByHitstop && ent.spinTimer > 0) {
           ent.spinTimer = Math.max(0, ent.spinTimer - dt);
         }
-        stepAiRacer(ent.state, driveState.lapProgress, _activeMines, pickups, dt, totalLen, racingActive);
+        stepAiRacer(
+          ent.state,
+          driveState.lapProgress,
+          _activeMines,
+          pickups,
+          dt,
+          totalLen,
+          racingActive,
+          allRacers
+        );
 
-        // Smarter AI power-up selection & faster firing cadence
-        if (racingActive && ent.state.fireCooldown <= 0 && ent.state.inventory.slots.length > 0) {
-          const slots = ent.state.inventory.slots;
-          const aiAheadOfPlayer = ent.state.lapProgress > driveState.lapProgress;
-          let pickIdx = 0;
-          if (ent.state.hp <= 2 && slots.includes('repair')) {
-            pickIdx = slots.indexOf('repair');
-          } else if (aiAheadOfPlayer && slots.includes('mine')) {
-            pickIdx = slots.indexOf('mine');
-          } else if (aiAheadOfPlayer && slots.includes('shield')) {
-            pickIdx = slots.indexOf('shield');
-          } else if (!aiAheadOfPlayer && slots.includes('nitro')) {
-            pickIdx = slots.indexOf('nitro');
-          } else if (!aiAheadOfPlayer && slots.includes('shunt')) {
-            pickIdx = slots.indexOf('shunt');
+        // Blur-style tactical power-up brain: waits for real openings & reacts to incoming threats
+        if (racingActive && ent.state.inventory.slots.length > 0) {
+          const curv = sampleTrackAt(ent.state.t).curvature;
+          const decision = chooseAiPowerUp(
+            ent.state,
+            allRacers,
+            _activeProjectiles,
+            curv,
+            totalLen,
+            dt
+          );
+          if (decision) {
+            ent.state.inventory.selectedIndex = decision.slotIndex;
+            const used = consumeSelectedPowerUp(ent.state.inventory);
+            if (used) {
+              activatePowerUp(ent.state.id, used, ent.state.t, ent.state.lateral, ent.state.speed);
+              if (decision.reason === 'reactive_shield') {
+                ent.state.fireCooldown = Math.max(ent.state.fireCooldown, 0.45);
+              } else {
+                ent.state.fireCooldown = 1.05 + Math.random() * 1.1;
+              }
+            }
           }
-          ent.state.inventory.selectedIndex = pickIdx;
-          const used = consumeSelectedPowerUp(ent.state.inventory);
-          if (used) {
-            activatePowerUp(ent.state.id, used, ent.state.t, ent.state.lateral, ent.state.speed);
-            ent.state.fireCooldown = 1.7 + Math.random() * 1.6;
-          }
+        }
+
+        const snap = allRacers[i + 1];
+        if (snap) {
+          snap.t = ent.state.t;
+          snap.lateral = ent.state.lateral;
+          snap.lapProgress = ent.state.lapProgress;
+          snap.speed = ent.state.speed;
+          snap.hp = ent.state.hp;
+          snap.shieldTimer = ent.state.shieldTimer;
         }
       }
 
@@ -1402,13 +1439,15 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
             const ds2 = wrappedDeltaT(ai.t, b.t) * totalLen;
             const dl2 = b.lateral - ai.lateral;
             const d2 = Math.hypot(ds2, dl2);
-            if (d2 < 2.8 && d2 > 0.01) {
-              const ov2 = (2.8 - d2) * 0.45;
+            if (d2 < 2.95 && d2 > 0.01) {
+              const ov2 = (2.95 - d2) * 0.5;
               const nLat2 = dl2 / d2;
               const aMax = Math.max(2.5, sampleTrackAt(ai.t).width * 0.5 - 1.9);
               const bMax = Math.max(2.5, sampleTrackAt(b.t).width * 0.5 - 1.9);
               ai.lateral = Math.max(-aMax, Math.min(aMax, ai.lateral - nLat2 * ov2));
               b.lateral = Math.max(-bMax, Math.min(bMax, b.lateral + nLat2 * ov2));
+              ai.speed *= 0.996;
+              b.speed *= 0.996;
             }
           }
         }
@@ -1871,6 +1910,15 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
         shuntLocked = false;
         lastLockedId = null;
       }
+
+      playerRearRack.update(
+        playerInventory.slots,
+        playerInventory.selectedIndex,
+        shuntLocked,
+        fallTimer === 0 && !raceFinished,
+        simTime,
+        dt
+      );
 
       const padHits = driveState.padHitCounter ?? 0;
       const padTriggered = padHits > lastPadHitCounter;
@@ -2398,6 +2446,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       const reticleMat = lockOnReticle.material as THREE.SpriteMaterial;
       reticleMat.map?.dispose();
       reticleMat.dispose();
+      playerRearRack.dispose();
       disposeObject3D(playerShieldDome);
       scene.remove(rainLines);
       rainGeom.dispose();
@@ -2409,6 +2458,8 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       kartEffects.dispose();
       skyRig.dispose();
       textures.dispose();
+      envTarget.dispose();
+      scene.environment = null;
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

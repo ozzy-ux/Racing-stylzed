@@ -104,7 +104,8 @@ function drawWonkySlab(
 }
 
 /**
- * Draws a tileable hand-painted stylized flagstone road surface.
+ * Draws a tileable, crisp, bright high-contrast racing surface (512x512)
+ * designed so every car, shadow, boost pad, and pickup pops effortlessly.
  */
 function paintRoadSurface(
   size: number,
@@ -122,124 +123,161 @@ function paintRoadSurface(
   bCanvas.height = size;
   const bCtx = bCanvas.getContext('2d')!;
 
-  // Base mortar color
-  ctx.fillStyle = isRainforest ? '#1b2d2b' : '#8a6f52';
+  // Crisp light architectural stone mortar / expansion joint base (bright, clean, non-swampy)
+  ctx.fillStyle = isRainforest ? '#9aa09a' : '#9c9ea3';
   ctx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#484848';
+  bCtx.fillStyle = '#8e8e8e';
   bCtx.fillRect(0, 0, size, size);
 
   const palettes = isRainforest
     ? [
-        ['#314848', '#4a6b69', '#203132'],
-        ['#2c4142', '#426160', '#1c2b2c'],
-        ['#374f4c', '#53736e', '#233633'],
-        ['#2f4549', '#48686d', '#1e2f33'],
+        ['#d2d4ce', '#e3e5df', '#b8bcb4'],
+        ['#c9cdc7', '#dbdfd8', '#b0b5ad'],
+        ['#d6d8d2', '#e7e9e3', '#bdc0b9'],
+        ['#c4c8c2', '#d6dad4', '#abb0a9'],
       ]
     : [
-        ['#e6d5b8', '#f6ead4', '#bfa580'],
-        ['#dcc6a2', '#f0dec0', '#b39670'],
-        ['#e8d9be', '#faf0de', '#c4ab87'],
-        ['#d7bf9b', '#ebd6b6', '#aa8d66'],
+        ['#d4d6d8', '#e5e7e9', '#b8bcc0'],
+        ['#cccfd2', '#dde0e3', '#b0b4b9'],
+        ['#d9dbdd', '#e9ebed', '#bdc1c6'],
+        ['#c6c9cd', '#d7dade', '#aab0b5'],
       ];
 
-  const rows = 8;
+  const curbW = Math.round(size * 0.072);
+  const roadInnerX = curbW;
+  const roadInnerW = size - curbW * 2;
+
+  // Large clean architectural skyway stone/concrete panels (lower visual noise than tiny bricks)
+  const rows = 4;
   const rowH = size / rows;
   for (let row = 0; row < rows; row++) {
-    const cols = 6;
-    const colW = (size - 40) / cols;
-    const stagger = (row % 2) * (colW * 0.45);
+    const cols = 4;
+    const colW = roadInnerW / cols;
+    const stagger = (row % 2) * (colW * 0.5);
     const y = row * rowH;
 
     for (let col = -1; col <= cols; col++) {
-      const x = 20 + col * colW + stagger;
-      const p = palettes[(row * 5 + col * 3 + 12) % palettes.length];
-      drawWonkySlab(ctx, x, y, colW, rowH, p[0], p[1], p[2], rng);
+      const x = roadInnerX + col * colW + stagger;
+      const p = palettes[(row * 3 + col * 5 + 16) % palettes.length];
+      ctx.fillStyle = p[0];
+      ctx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
 
-      // Matching raised bump slab
-      bCtx.fillStyle = '#c4c4c4';
+      // Soft top highlight edge & bottom subtle bevel
+      ctx.fillStyle = p[1];
+      ctx.fillRect(x + 2, y + 2, colW - 4, 4);
+      ctx.fillStyle = p[2];
+      ctx.fillRect(x + 2, y + rowH - 6, colW - 4, 4);
+
+      // Crisp clean expansion seam
+      ctx.strokeStyle = isRainforest ? 'rgba(130, 121, 106, 0.34)' : 'rgba(122, 118, 112, 0.32)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1.5, y + 1.5, colW - 3, rowH - 3);
+
+      // Raised smooth bump slab
+      bCtx.fillStyle = '#cfcfcf';
       bCtx.fillRect(x + 3, y + 3, colW - 6, rowH - 6);
     }
   }
 
-  // Subtle wet sky-reflecting teal puddles & creeping painterly moss in rainforest mode
-  if (isRainforest) {
-    for (let i = 0; i < 6; i++) {
-      const px = 44 + rng() * (size - 88);
-      const py = rng() * size;
-      const rx = 14 + rng() * 18;
-      const ry = 10 + rng() * 22;
-      const grad = ctx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
-      grad.addColorStop(0, 'rgba(66, 178, 175, 0.56)');
-      grad.addColorStop(0.7, 'rgba(42, 118, 128, 0.28)');
-      grad.addColorStop(1, 'rgba(42, 118, 128, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.ellipse(px, py, rx, ry, (rng() - 0.5) * 0.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Lush wavy creeping moss borders along edges
-    for (const side of [0, 1]) {
-      for (let i = 0; i < 24; i++) {
-        const my = (i / 24) * size;
-        const mx = side === 0 ? 18 + rng() * 16 : size - 18 - rng() * 16;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(66, 158, 86, 0.72)' : 'rgba(92, 186, 98, 0.62)';
-        ctx.beginPath();
-        ctx.ellipse(mx, my, 8 + rng() * 11, 7 + rng() * 9, (rng() - 0.5) * 0.7, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  } else {
-    // Sunlit golden dust streaks on warm temple stone
-    ctx.strokeStyle = 'rgba(255, 240, 200, 0.14)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 14; i++) {
-      const sx = 28 + rng() * (size - 56);
-      const sy = rng() * size;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.quadraticCurveTo(sx + (rng() - 0.5) * 20, sy + 18, sx + (rng() - 0.5) * 16, sy + 36);
-      ctx.stroke();
-    }
+  // Subtle brushed mineral grain so the bright track feels handcrafted rather than plastic
+  for (let i = 0; i < 900; i++) {
+    const gx = roadInnerX + rng() * roadInnerW;
+    const gy = rng() * size;
+    const gr = 1 + rng() * 2.4;
+    const dark = rng() > 0.45;
+    ctx.fillStyle = dark
+      ? 'rgba(110, 104, 92, 0.055)'
+      : 'rgba(255, 255, 250, 0.09)';
+    ctx.fillRect(gx, gy, gr, gr);
   }
 
-  // Stylized painted lane center dashes (slightly soft rounded ends)
-  ctx.fillStyle = isRainforest ? '#fcd34d' : '#d89b32';
-  for (let i = 0; i < 4; i++) {
-    const dy = i * (size / 4) + 8;
+  // Subtle twin racing-line tire tracks for crisp speed perception without darkening the street
+  const drawLaneWear = (cx: number, w: number) => {
+    const grad = ctx.createLinearGradient(cx - w, 0, cx + w, 0);
+    grad.addColorStop(0, 'rgba(92, 88, 82, 0)');
+    grad.addColorStop(0.32, isRainforest ? 'rgba(95, 92, 82, 0.13)' : 'rgba(84, 92, 104, 0.12)');
+    grad.addColorStop(0.5, isRainforest ? 'rgba(95, 92, 82, 0.08)' : 'rgba(84, 92, 104, 0.07)');
+    grad.addColorStop(0.68, isRainforest ? 'rgba(95, 92, 82, 0.13)' : 'rgba(84, 92, 104, 0.12)');
+    grad.addColorStop(1, 'rgba(92, 88, 82, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - w, 0, w * 2, size);
+  };
+  drawLaneWear(size * 0.29, size * 0.13);
+  drawLaneWear(size * 0.71, size * 0.13);
+
+  // Subtle faint longitudinal brush streaks (reinforces forward velocity)
+  ctx.strokeStyle = isRainforest ? 'rgba(255, 252, 244, 0.22)' : 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 18; i++) {
+    const sx = roadInnerX + 12 + rng() * (roadInnerW - 24);
+    const sy = rng() * size;
+    const len = 32 + rng() * 58;
     ctx.beginPath();
-    ctx.roundRect(size * 0.5 - 4.5, dy, 9, size / 8 + 4, 4);
-    ctx.fill();
-    ctx.fillStyle = isRainforest ? '#fef3c7' : '#f7d883';
-    ctx.beginPath();
-    ctx.roundRect(size * 0.5 - 2, dy + 3, 4, size / 8 - 2, 2);
-    ctx.fill();
-    ctx.fillStyle = isRainforest ? '#fcd34d' : '#d89b32';
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx, sy + len);
+    ctx.stroke();
   }
 
-  // Sweeping hand-painted lane guide chevrons
-  for (const cx of [size * 0.27, size * 0.73]) {
+  // Crisp center dashed racing line (golden-amber with subtle dark casing for high legibility)
+  const dashCount = 4;
+  const dashStep = size / dashCount;
+  for (let i = 0; i < dashCount; i++) {
+    const dy = i * dashStep + 14;
+    const dh = dashStep * 0.56;
+    ctx.fillStyle = isRainforest ? '#3f3222' : '#333b48';
+    ctx.beginPath();
+    ctx.roundRect(size * 0.5 - 8.5, dy - 2, 17, dh + 4, 6);
+    ctx.fill();
+
+    ctx.fillStyle = isRainforest ? '#f59e0b' : '#eab308';
+    ctx.beginPath();
+    ctx.roundRect(size * 0.5 - 6, dy, 12, dh, 4.5);
+    ctx.fill();
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.roundRect(size * 0.5 - 2.2, dy + 4, 4.4, dh - 8, 2);
+    ctx.fill();
+  }
+
+  // Clean subtle painted lane guide chevrons (complementing the bright road without clutter)
+  for (const cx of [size * 0.29, size * 0.71]) {
     for (let r = 0; r < 2; r++) {
-      const cy = size * 0.24 + r * size * 0.5;
-      ctx.strokeStyle = isRainforest ? 'rgba(94, 242, 200, 0.85)' : 'rgba(222, 162, 54, 0.85)';
-      ctx.lineWidth = 6;
+      const cy = size * 0.25 + r * size * 0.5;
+      ctx.strokeStyle = isRainforest
+        ? 'rgba(20, 128, 114, 0.52)'
+        : 'rgba(37, 99, 155, 0.48)';
+      ctx.lineWidth = 10;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(cx - 20, cy + 16);
-      ctx.lineTo(cx, cy - 6);
-      ctx.lineTo(cx + 20, cy + 16);
+      ctx.moveTo(cx - 34, cy + 28);
+      ctx.lineTo(cx, cy - 10);
+      ctx.lineTo(cx + 34, cy + 28);
+      ctx.stroke();
+
+      ctx.strokeStyle = isRainforest
+        ? 'rgba(240, 253, 250, 0.55)'
+        : 'rgba(241, 245, 249, 0.6)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - 34, cy + 28);
+      ctx.lineTo(cx, cy - 10);
+      ctx.lineTo(cx + 34, cy + 28);
       ctx.stroke();
     }
   }
 
-  // Inner luminous painted pinstripe bordering the curbs
-  ctx.fillStyle = isRainforest ? '#52efc0' : '#d49a35';
-  ctx.fillRect(19, 0, 4, size);
-  ctx.fillRect(size - 23, 0, 4, size);
+  // Crisp deep-charcoal inner boundary pinstripes framing the track edges clearly
+  const edgeLineW = 8;
+  ctx.fillStyle = '#243038';
+  ctx.fillRect(curbW, 0, edgeLineW, size);
+  ctx.fillRect(size - curbW - edgeLineW, 0, edgeLineW, size);
+  ctx.fillStyle = '#faf8f2';
+  ctx.fillRect(curbW + edgeLineW, 0, 4, size);
+  ctx.fillRect(size - curbW - edgeLineW - 4, 0, 4, size);
 
-  // Hand-painted whimsical asymmetric candy-striped kerbs along left & right edges
-  const curbW = 19;
+  // High-contrast candy-striped racing kerbs along left & right edges
   const stripeCount = 8;
   const stripeH = size / stripeCount;
   for (let i = 0; i < stripeCount; i++) {
@@ -247,41 +285,55 @@ function paintRoadSurface(
     const isAlt = i % 2 === 0;
     const col = isRainforest
       ? isAlt
-        ? '#2ea86f'
-        : '#dff2dd'
+        ? '#d9483b'
+        : '#faf7f0'
       : isAlt
-        ? '#cc583f'
-        : '#f7ebd4';
+        ? '#dc3e3a'
+        : '#f8fafc';
     const hi = isRainforest
       ? isAlt
-        ? '#52cf8f'
-        : '#f4fff2'
+        ? '#f26f60'
+        : '#ffffff'
       : isAlt
-        ? '#e87a5e'
-        : '#fff8ea';
+        ? '#f0625d'
+        : '#ffffff';
     for (const side of [0, 1]) {
       const sx = side === 0 ? 0 : size - curbW;
       ctx.fillStyle = col;
       ctx.fillRect(sx, sy, curbW, stripeH);
       ctx.fillStyle = hi;
-      ctx.fillRect(sx + 2, sy + 2, curbW - 4, 6);
-      ctx.strokeStyle = isRainforest ? '#18362a' : '#5e3c2c';
-      ctx.lineWidth = 2;
+      ctx.fillRect(sx + 3, sy + 3, curbW - 6, 9);
+      ctx.strokeStyle = 'rgba(30, 36, 44, 0.45)';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + curbW, sy + (rng() - 0.5) * 2.5);
+      ctx.lineTo(sx + curbW, sy);
       ctx.stroke();
     }
-    bCtx.fillStyle = '#efefef';
-    bCtx.fillRect(0, sy + 1, curbW, stripeH - 2);
-    bCtx.fillRect(size - curbW, sy + 1, curbW, stripeH - 2);
+    bCtx.fillStyle = '#f2f2f2';
+    bCtx.fillRect(0, sy + 2, curbW, stripeH - 4);
+    bCtx.fillRect(size - curbW, sy + 2, curbW, stripeH - 4);
+  }
+
+  // Light tasteful moss tufts strictly hugging the outermost kerb edge in rainforest mode
+  if (isRainforest) {
+    for (const side of [0, 1]) {
+      for (let i = 0; i < 18; i++) {
+        const my = (i / 18) * size;
+        const mx = side === 0 ? 3 + rng() * 5 : size - 3 - rng() * 5;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(54, 152, 76, 0.65)' : 'rgba(84, 184, 92, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(mx, my, 4 + rng() * 5, 6 + rng() * 8, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   return { albedo: aCanvas, bump: bCanvas };
 }
 
 /**
- * Draws hand-painted asymmetric staggered stone masonry for the floating deck sides.
+ * Draws sunlit asymmetric staggered stone masonry for the floating deck sides.
  */
 function paintDeckSide(w: number, h: number, isRainforest: boolean, seed: number): HTMLCanvasElement {
   const rng = createSeededRandom(seed);
@@ -290,17 +342,17 @@ function paintDeckSide(w: number, h: number, isRainforest: boolean, seed: number
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isRainforest ? '#1f2e2b' : '#69503b';
+  ctx.fillStyle = isRainforest ? '#6e695c' : '#736553';
   ctx.fillRect(0, 0, w, h);
 
   const palettes = isRainforest
     ? [
-        ['#3a524c', '#54736b', '#23332f'],
-        ['#314744', '#496662', '#1d2b29'],
+        ['#9e9788', '#b8b1a2', '#706a5c'],
+        ['#918a7b', '#aba495', '#666053'],
       ]
     : [
-        ['#c9a980', '#e3c9a3', '#8c6e4b'],
-        ['#b8956c', '#d4b48c', '#7a5d3e'],
+        ['#c9ae89', '#e3cca8', '#8c7250'],
+        ['#ba9b74', '#d4b891', '#7d6243'],
       ];
 
   const rows = 3;
@@ -317,21 +369,21 @@ function paintDeckSide(w: number, h: number, isRainforest: boolean, seed: number
 
   // Painted overhanging mossy/terracotta cornice band along top lip
   if (isRainforest) {
-    ctx.fillStyle = '#3a9b5f';
+    ctx.fillStyle = '#389c5e';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(w, 0);
     for (let x = w; x >= 0; x -= 8) {
-      ctx.lineTo(x, 12 + Math.sin(x * 0.25) * 4 + (rng() - 0.5) * 4);
+      ctx.lineTo(x, 11 + Math.sin(x * 0.25) * 3.5 + (rng() - 0.5) * 3);
     }
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#6bd17e';
-    ctx.fillRect(0, 0, w, 5);
+    ctx.fillStyle = '#70d984';
+    ctx.fillRect(0, 0, w, 4);
   } else {
-    ctx.fillStyle = '#c95c40';
+    ctx.fillStyle = '#cc5241';
     ctx.fillRect(0, 0, w, 8);
-    ctx.fillStyle = '#eb8966';
+    ctx.fillStyle = '#ef8870';
     ctx.fillRect(0, 0, w, 3);
   }
 
@@ -339,13 +391,13 @@ function paintDeckSide(w: number, h: number, isRainforest: boolean, seed: number
 }
 
 /**
- * Generates hand-painted whimsical stylized procedural textures for the track deck,
+ * Generates crisp 512x512 procedural textures for the bright high-contrast track deck,
  * masonry sides, start/finish banner, chevron signs, and start grid decal.
  */
 export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTextureSet {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
-  const warmRoad = paintRoadSurface(256, false, 4023);
+  const warmRoad = paintRoadSurface(512, false, 4023);
   const roadAlbedo = configureTexture(new THREE.CanvasTexture(warmRoad.albedo), true, maxAniso, 1, 1);
   const roadBump = configureTexture(new THREE.CanvasTexture(warmRoad.bump), false, maxAniso, 1, 1);
 
@@ -357,7 +409,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     1
   );
 
-  const rainRoad = paintRoadSurface(256, true, 8841);
+  const rainRoad = paintRoadSurface(512, true, 8841);
   const rainforestRoadAlbedo = configureTexture(new THREE.CanvasTexture(rainRoad.albedo), true, maxAniso, 1, 1);
   const rainforestRoadBump = configureTexture(new THREE.CanvasTexture(rainRoad.bump), false, maxAniso, 1, 1);
 
