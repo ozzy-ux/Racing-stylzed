@@ -139,11 +139,11 @@ export interface BoostPadDef {
  * Strategic arcade boost pads shared by physics collision and 3D ribbon rendering.
  */
 export const BOOST_PADS: readonly BoostPadDef[] = [
-  { id: 'pad_underpass', t: 0.34, lengthMeters: 24, lateralCenter: 0, widthMeters: 7.4 },
-  { id: 'pad_spiral_exit', t: 0.515, lengthMeters: 22, lateralCenter: 3.0, widthMeters: 6.8 },
-  { id: 'pad_tunnel_out', t: 0.655, lengthMeters: 22, lateralCenter: 0, widthMeters: 6.6 },
-  { id: 'pad_overpass', t: 0.734, lengthMeters: 24, lateralCenter: 0, widthMeters: 7.6 },
-  { id: 'pad_final', t: 0.962, lengthMeters: 24, lateralCenter: 0, widthMeters: 7.8 },
+  { id: 'pad_underpass', t: 0.34, lengthMeters: 24, lateralCenter: -3.4, widthMeters: 7.4 },
+  { id: 'pad_spiral_exit', t: 0.515, lengthMeters: 22, lateralCenter: 4.0, widthMeters: 6.8 },
+  { id: 'pad_tunnel_out', t: 0.655, lengthMeters: 22, lateralCenter: -2.6, widthMeters: 6.6 },
+  { id: 'pad_overpass', t: 0.734, lengthMeters: 24, lateralCenter: 0, widthMeters: 8.6 },
+  { id: 'pad_final', t: 0.962, lengthMeters: 24, lateralCenter: 3.2, widthMeters: 7.8 },
 ];
 
 /**

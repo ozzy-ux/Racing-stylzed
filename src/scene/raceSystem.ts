@@ -219,6 +219,9 @@ export interface AiRacerState {
   airHeight?: number;
   airVelY?: number;
   airborne?: boolean;
+  preferredLaneFrac?: number; // persistent lane bias across the 15-25m road (-0.65..+0.65)
+  latVel?: number; // smoothed lateral velocity (m/s)
+  driftSlip?: number; // smoothed visual chassis drift slip angle (rad)
 }
 
 export interface AiRacerDef {
@@ -240,6 +243,9 @@ export function createAiRacers(
     { t: 0.0215, lateral: -4.5 },
     { t: 0.0235, lateral: 0.0 },
   ];
+
+  // Spread each rival naturally across the ~20m road so packs fan out instead of single-filing
+  const preferredLaneFracs = [0.52, -0.56, 0.2, -0.26, -0.02];
 
   return gridSlots.map((slot, i) => {
     const driver = candidates[i % candidates.length];
@@ -278,6 +284,9 @@ export function createAiRacers(
       airHeight: 0,
       airVelY: 0,
       airborne: false,
+      preferredLaneFrac: preferredLaneFracs[i % preferredLaneFracs.length],
+      latVel: 0,
+      driftSlip: 0,
     };
   });
 }
@@ -533,13 +542,33 @@ export function stepAiRacer(
     }
   }
 
-  // Slipstream / drafting detection behind any rival straight ahead
+  // Slipstream / drafting detection & smart multi-lane traffic awareness
   let isDrafting = false;
-  let overtakeTargetLat: number | null = null;
+  let closestBlockAhead: { ds: number; lateral: number } | null = null;
+  let closestBlockDist = Infinity;
   let blockTargetLat: number | null = null;
-  let squeezeOffset = 0;
+  let sideRepulsion = 0;
 
-  const maxLat = Math.max(2.5, frame.width * 0.5 - 1.9);
+  const maxLat = Math.max(2.5, frame.width * 0.5 - 2.0);
+  const comfortSideGap = 5.4; // generous spacing so bots fan across the ~20m road instead of clumping
+
+  // Helper: score how crowded a candidate lateral lane is among nearby rivals
+  const laneCrowdCost = (candLat: number): number => {
+    let cost = 0;
+    for (let k = 0; k < otherRacers.length; k++) {
+      const o = otherRacers[k];
+      if (o.id === ai.id) continue;
+      const dsO = wrappedDeltaT(ai.t, o.t) * totalLengthMeters;
+      if (dsO > -8 && dsO < 30) {
+        const dlO = Math.abs(o.lateral - candLat);
+        if (dlO < comfortSideGap) {
+          cost += (comfortSideGap - dlO) * (dsO >= -3 && dsO <= 14 ? 2.2 : 1.0);
+        }
+      }
+    }
+    return cost;
+  };
+
   for (let i = 0; i < otherRacers.length; i++) {
     const other = otherRacers[i];
     if (other.id === ai.id) continue;
@@ -548,41 +577,62 @@ export function stepAiRacer(
     const absDl = Math.abs(dl);
 
     // Slipstream tow when tucked cleanly behind a car ahead
-    if (ds > 6 && ds < 38 && absDl < 2.3 && other.speed > 20) {
+    if (ds > 6 && ds < 40 && absDl < 2.4 && other.speed > 24) {
       isDrafting = true;
     }
 
-    // Overtake slower cars directly ahead instead of clipping through them
-    if (ds > 2.5 && ds < 28 && absDl < 3.4 && ai.speed >= other.speed - 2) {
-      const roomRight = maxLat - other.lateral;
-      const roomLeft = other.lateral - -maxLat;
-      const passDir = roomRight >= roomLeft ? 1 : -1;
-      overtakeTargetLat = other.lateral + passDir * 4.2;
-    }
-
-    // Defensive blocking when a faster rival closes in from behind
-    if (ds < -2.5 && ds > -24 && absDl < 4.8 && other.speed >= ai.speed - 1.5 && profile.aggression >= 0.48) {
-      blockTargetLat = other.lateral * 0.72 + ai.lateral * 0.28;
-    }
-
-    // Wheel-to-wheel side battles: bruisers squeeze gently, cleaner drivers yield slightly
-    if (Math.abs(ds) < 5.5 && absDl < 3.4 && absDl > 0.1) {
-      const sign = dl >= 0 ? 1 : -1; // toward other car
-      if (profile.aggression >= 0.75) {
-        squeezeOffset += sign * 1.15;
-      } else {
-        squeezeOffset -= sign * 1.35;
+    // Track ONLY the single closest blocking car directly ahead for clean, non-oscillating overtakes
+    if (ds > 2.5 && ds < 34 && absDl < 4.5 && ai.speed >= other.speed - 3) {
+      if (ds < closestBlockDist) {
+        closestBlockDist = ds;
+        closestBlockAhead = { ds, lateral: other.lateral };
       }
+    }
+
+    // Soft defensive block only when no one is side-by-side and rival is closing cleanly behind
+    if (
+      ds < -4.5 &&
+      ds > -22 &&
+      absDl < 4.6 &&
+      other.speed >= ai.speed - 1.5 &&
+      profile.aggression >= 0.72
+    ) {
+      blockTargetLat = other.lateral * 0.55 + ai.lateral * 0.45;
+    }
+
+    // Smooth symmetric side-by-side repulsion field so packs naturally fan out 2- & 3-wide
+    if (Math.abs(ds) < 8.5 && absDl < comfortSideGap) {
+      const longWeight = 1 - Math.abs(ds) / 8.5;
+      const pushStrength = (comfortSideGap - absDl) / comfortSideGap;
+      // Tie-break deterministically by id when perfectly aligned so cars never jitter
+      const awaySign = absDl > 0.08 ? (dl > 0 ? -1 : 1) : ai.id < other.id ? -1 : 1;
+      const aggFactor = profile.aggression >= 0.85 ? 0.85 : 1.25;
+      sideRepulsion += awaySign * pushStrength * longWeight * 4.4 * aggFactor;
     }
   }
   ai.drafting = isDrafting;
+
+  // Choose the cleaner, less-crowded side when overtaking the closest rival ahead
+  let overtakeTargetLat: number | null = null;
+  if (closestBlockAhead) {
+    const passGap = 5.2;
+    const candRight = Math.min(maxLat, closestBlockAhead.lateral + passGap);
+    const candLeft = Math.max(-maxLat, closestBlockAhead.lateral - passGap);
+    const roomRight = candRight - closestBlockAhead.lateral;
+    const roomLeft = closestBlockAhead.lateral - candLeft;
+    const rightScore =
+      (roomRight >= 3.2 ? roomRight : roomRight - 10) - laneCrowdCost(candRight) * 1.6;
+    const leftScore =
+      (roomLeft >= 3.2 ? roomLeft : roomLeft - 10) - laneCrowdCost(candLeft) * 1.6;
+    overtakeTargetLat = rightScore >= leftScore ? candRight : candLeft;
+  }
 
   // Softer, fairer Blur-style rubber-banding (rewards clean driving & real wrecks)
   const progressGap = playerLapProgress - ai.lapProgress; // >0 means player is ahead
   const rubberBand =
     progressGap >= 0
-      ? Math.min(0.095, progressGap * 0.72)
-      : Math.max(-0.055, progressGap * 0.42);
+      ? Math.min(0.085, progressGap * 0.65)
+      : Math.max(-0.05, progressGap * 0.38);
 
   // Corner slowdown reflects genuine curve sharpness and driver cornering skill
   const cornerPenaltyBase = Math.min(0.14, absCurv * 9.5) * (1.28 - profile.cornerSkill * 0.55);
@@ -600,62 +650,75 @@ export function stepAiRacer(
           draftBonus *
           mistakeSlowdown;
 
-  const accel = ai.boostTimer > 0 ? 66 : ai.stunTimer > 0 ? 16 : isDrafting ? 50 : 44;
+  const accel = ai.boostTimer > 0 ? 74 : ai.stunTimer > 0 ? 18 : isDrafting ? 56 : 50;
   ai.speed += (desiredMax - ai.speed) * Math.min(1, dt * (accel / 18));
   ai.speed = Math.max(0, Math.min(DRIVE_CONSTANTS.BOOST_MAX_SPEED * 1.02, ai.speed));
 
-  // Steering priority: base apex/personality line -> pickups -> boost pads -> traffic/blocking -> mines -> jump
+  // Steering priority: persistent multi-lane racing line -> pickups -> boost pads -> overtake/repel -> mines -> jump
+  const laneFrac = ai.preferredLaneFrac ?? 0;
   if (ai.laneTimer <= 0) {
-    ai.laneTimer = 1.2 + Math.random() * 1.3;
-    const apexBias = absCurv > 0.005 ? Math.sign(frame.curvature) * (maxLat * (0.42 + profile.cornerSkill * 0.24)) : 0;
-    const spread = (1.15 - profile.cornerSkill * 0.45) * maxLat * 0.5;
+    ai.laneTimer = 1.6 + Math.random() * 1.8;
+    const apexBias =
+      absCurv > 0.0045
+        ? Math.sign(frame.curvature) * (maxLat * (0.34 + profile.cornerSkill * 0.24))
+        : laneFrac * maxLat * 0.92;
+    const spread = (1.1 - profile.cornerSkill * 0.4) * maxLat * 0.28;
     ai.targetLateral = apexBias + (Math.random() - 0.5) * spread;
   }
 
-  // Aim toward nearby pickup if inventory has room (weighted by itemBias personality)
-  const lookAheadT = (42 + profile.itemBias * 20) / Math.max(1, totalLengthMeters);
+  // Desired lane starts from committed racing line, then only overrides gently when safe
+  let desiredLat = ai.targetLateral;
+
+  // Aim toward a nearby pickup if inventory has room & the pickup lane isn't already packed
+  const lookAheadT = (48 + profile.itemBias * 20) / Math.max(1, totalLengthMeters);
   if (ai.inventory.slots.length < MAX_INVENTORY_SLOTS) {
-    let bestD = Infinity;
+    let bestScore = Infinity;
     let bestLat: number | null = null;
     for (let i = 0; i < pickups.length; i++) {
       const pk = pickups[i];
       if (pk.respawnTimer > 0) continue;
       const dtAhead = wrappedDeltaT(ai.t, pk.t);
       if (dtAhead > 0 && dtAhead < lookAheadT) {
-        const score = dtAhead * totalLengthMeters + Math.abs(pk.lateral - ai.lateral) * (1.45 - profile.itemBias * 0.55);
-        if (score < bestD) {
-          bestD = score;
+        const crowd = laneCrowdCost(pk.lateral);
+        const score =
+          dtAhead * totalLengthMeters +
+          Math.abs(pk.lateral - ai.lateral) * (1.55 - profile.itemBias * 0.55) +
+          crowd * 3.0;
+        if (score < bestScore) {
+          bestScore = score;
           bestLat = pk.lateral;
         }
       }
     }
-    if (bestLat !== null) ai.targetLateral = bestLat;
+    if (bestLat !== null) desiredLat = bestLat;
   }
 
-  // Target upcoming boost pads (clean aces commit harder to pads)
-  const padLookAheadT = 56 / Math.max(1, totalLengthMeters);
+  // Target upcoming boost pads using each bot's own sub-lane across the wide pad ribbon
+  const padLookAheadT = 64 / Math.max(1, totalLengthMeters);
   for (let i = 0; i < BOOST_PADS.length; i++) {
     const pad = BOOST_PADS[i];
     const dtAhead = wrappedDeltaT(ai.t, pad.t);
     if (dtAhead > 0 && dtAhead < padLookAheadT) {
-      if (profile.cornerSkill >= 0.94 || Math.abs(pad.lateralCenter - ai.lateral) < 7.5) {
-        ai.targetLateral = pad.lateralCenter;
+      const padHalf = Math.max(0.8, pad.widthMeters * 0.34);
+      const subLaneTarget = pad.lateralCenter + laneFrac * padHalf;
+      if (profile.cornerSkill >= 0.94 || Math.abs(subLaneTarget - ai.lateral) < 8.5) {
+        desiredLat = subLaneTarget;
       }
       break;
     }
   }
 
-  // Apply traffic awareness (overtaking, defensive blocking, wheel-to-wheel spacing)
+  // Apply traffic awareness (clean overtake or occasional block, then smooth side-by-side cushion)
   if (overtakeTargetLat !== null) {
-    ai.targetLateral = overtakeTargetLat;
-  } else if (blockTargetLat !== null) {
-    ai.targetLateral = blockTargetLat;
+    desiredLat = overtakeTargetLat;
+  } else if (blockTargetLat !== null && Math.abs(sideRepulsion) < 0.8) {
+    desiredLat = blockTargetLat;
   }
-  ai.targetLateral += squeezeOffset;
+  desiredLat += sideRepulsion;
 
   // Apply brief overshoot drift during a corner mistake
   if ((ai.mistakeTimer ?? 0) > 0) {
-    ai.targetLateral = (ai.mistakeDir ?? 1) * maxLat * 0.88;
+    desiredLat = (ai.mistakeDir ?? 1) * maxLat * 0.88;
   }
 
   // Dodge armed mines directly in path (highest hazard priority)
@@ -663,36 +726,70 @@ export function stepAiRacer(
     const m = activeMines[i];
     if (m.ownerId === ai.id) continue;
     const dtAhead = wrappedDeltaT(ai.t, m.t);
-    if (dtAhead > 0 && dtAhead < 38 / Math.max(1, totalLengthMeters)) {
-      if (Math.abs(ai.lateral - m.lateral) < 3.6) {
-        ai.targetLateral = m.lateral >= 0 ? -maxLat * 0.65 : maxLat * 0.65;
+    if (dtAhead > 0 && dtAhead < 44 / Math.max(1, totalLengthMeters)) {
+      if (Math.abs(ai.lateral - m.lateral) < 3.8) {
+        desiredLat = m.lateral >= 0 ? -maxLat * 0.68 : maxLat * 0.68;
         break;
       }
     }
   }
 
-  // Line up near center when approaching the skybridge jump ramp
+  // Gently stay inside the generous 17.8m jump landing deck without collapsing everyone to 0!
   const dtToJump = wrappedDeltaT(ai.t, TRACK_GAP_JUMP.rampStartT);
-  if (dtToJump > 0 && dtToJump < 38 / Math.max(1, totalLengthMeters)) {
-    ai.targetLateral *= 0.4;
+  if (dtToJump > 0 && dtToJump < 46 / Math.max(1, totalLengthMeters)) {
+    const jumpHalf = maxLat * 0.62;
+    desiredLat = Math.max(-jumpHalf, Math.min(jumpHalf, desiredLat));
   }
 
-  ai.targetLateral = Math.max(-maxLat, Math.min(maxLat, ai.targetLateral));
+  desiredLat = Math.max(-maxLat, Math.min(maxLat, desiredLat));
+  // Smooth committed targetLateral so instant swaps don't whip the steering wheel
+  ai.targetLateral = desiredLat;
 
-  const latDiff = ai.targetLateral - ai.lateral;
-  const latVel = Math.max(-10.5, Math.min(10.5, latDiff * 2.65));
-  ai.lateral = Math.max(-maxLat, Math.min(maxLat, ai.lateral + latVel * dt));
+  // Critically-damped lateral steering velocity so lane changes glide smoothly like real cars
+  const prevLatVel = ai.latVel ?? 0;
+  const latDiff = desiredLat - ai.lateral;
+  const desiredLatVel = Math.max(-8.8, Math.min(8.8, latDiff * 2.15));
+  const maxLatDelta = 17.5 * dt; // bounded lateral acceleration prevents snapping
+  const velDelta = Math.max(-maxLatDelta, Math.min(maxLatDelta, desiredLatVel - prevLatVel));
+  const latVel = prevLatVel + velDelta;
+  ai.latVel = latVel;
 
-  const targetSteer = Math.max(-0.45, Math.min(0.45, latDiff * 0.08 + frame.curvature * 18));
-  ai.steerAngle += (targetSteer - ai.steerAngle) * Math.min(1, dt * 8);
-  ai.headingOffset = Math.max(-0.32, Math.min(0.32, latVel * 0.032));
+  const nextLat = ai.lateral + latVel * dt;
+  if (nextLat > maxLat) {
+    ai.lateral = maxLat;
+    if (ai.latVel > 0) ai.latVel *= 0.2;
+  } else if (nextLat < -maxLat) {
+    ai.lateral = -maxLat;
+    if (ai.latVel < 0) ai.latVel *= 0.2;
+  } else {
+    ai.lateral = nextLat;
+  }
+
+  // Smooth wheel steer angle, chassis yaw heading, and drift slip angle (no binary snaps!)
+  const targetSteer = Math.max(
+    -0.44,
+    Math.min(0.44, (desiredLatVel - latVel * 0.35) * 0.055 + frame.curvature * 16)
+  );
+  ai.steerAngle += (targetSteer - ai.steerAngle) * (1 - Math.exp(-8.5 * dt));
+
+  const targetHeading = Math.max(
+    -0.28,
+    Math.min(0.28, Math.atan2(latVel, Math.max(18, ai.speed)) * 1.15)
+  );
+  ai.headingOffset += (targetHeading - ai.headingOffset) * (1 - Math.exp(-8.0 * dt));
+
   const wasDrifting = ai.driftDir !== 0;
   ai.driftDir =
-    !ai.airborne && absCurv > 0.008 && ai.speed > 34
+    !ai.airborne && absCurv > 0.0085 && ai.speed > 42
       ? frame.curvature > 0
         ? 1
         : -1
       : 0;
+  const targetSlip = ai.driftDir !== 0 ? ai.driftDir * 0.19 : 0;
+  const prevSlip = ai.driftSlip ?? 0;
+  ai.driftSlip = prevSlip + (targetSlip - prevSlip) * (1 - Math.exp(-7.5 * dt));
+  if (Math.abs(ai.driftSlip) < 0.001 && ai.driftDir === 0) ai.driftSlip = 0;
+
   // Exit drift mini-turbo boost so rivals accelerate out of corners just like players
   if (wasDrifting && ai.driftDir === 0 && ai.boostTimer <= 0 && ai.stunTimer <= 0 && (ai.mistakeTimer ?? 0) <= 0) {
     ai.boostTimer = 0.52 + profile.cornerSkill * 0.16;
@@ -722,7 +819,7 @@ export function stepAiRacer(
   if (!ai.airborne && prevT <= TRACK_GAP_JUMP.gapStartT && ai.t > TRACK_GAP_JUMP.gapStartT && dT > 0) {
     ai.airborne = true;
     ai.airHeight = TRACK_GAP_JUMP.rampHeightMeters;
-    ai.airVelY = Math.max(11.0, Math.min(15.2, ai.speed * 0.16 + 2.2));
+    ai.airVelY = Math.max(10.5, Math.min(16.0, ai.speed * 0.145 + 1.8));
   }
   if (ai.airborne) {
     ai.airVelY = (ai.airVelY ?? 0) - DRIVE_CONSTANTS.JUMP_GRAVITY * dt;

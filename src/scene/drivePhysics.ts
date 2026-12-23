@@ -42,6 +42,9 @@ export interface DriveState {
   airborne?: boolean; // true while flying off the skybridge jump
   jumpLaunchCounter?: number; // increments each time kart launches off ramp
   jumpLandCounter?: number; // increments each time kart touches down from flight
+  steerInput?: number; // smoothed steering input (-1..1) so steering never step-jumps
+  driftBlend?: number; // smoothed 0..1 blend into drift turn characteristics
+  latImpulse?: number; // smoothly decaying lateral knock/bump velocity (m/s)
 }
 
 export const DRIVE_CONSTANTS = {
@@ -49,14 +52,14 @@ export const DRIVE_CONSTANTS = {
   FINISH_T: 0.04, // aligned with Start/Finish Citadel Gate & checkered line decal
   MAX_LATERAL: TRACK_WIDTH * 0.5 - 1.75, // nominal reference (~9.25 m); actual limit uses local frame.width
   FALL_OFF_LATERAL: TRACK_WIDTH * 0.5 + 0.85, // nominal reference (~11.85 m); actual limit uses local frame.width
-  MAX_SPEED: 62, // ~223 km/h arcade cruise
-  BOOST_MAX_SPEED: 82, // ~295 km/h mini-turbo
-  SUPER_BOOST_MAX_SPEED: 88, // ~317 km/h super-turbo (Tier 2 drift release)
-  MAX_REVERSE_SPEED: -18,
-  ACCEL: 34,
-  BRAKE_DECEL: 52,
-  REVERSE_ACCEL: 22,
-  COAST_DRAG: 12,
+  MAX_SPEED: 78, // ~281 km/h exciting arcade cruise
+  BOOST_MAX_SPEED: 98, // ~353 km/h mini-turbo / boost pad
+  SUPER_BOOST_MAX_SPEED: 106, // ~382 km/h super-turbo (Tier 2 drift release)
+  MAX_REVERSE_SPEED: -20,
+  ACCEL: 44,
+  BRAKE_DECEL: 64,
+  REVERSE_ACCEL: 24,
+  COAST_DRAG: 14,
   MAX_STEER_ANGLE: 0.46,
   HEADING_LIMIT: 0.92, // keeps kart pointing down track without awkward backwards spins
   WHEEL_RADIUS: 0.3625, // KART_SCALE (0.145) * tire radius (2.5)
@@ -65,7 +68,7 @@ export const DRIVE_CONSTANTS = {
   DRIFT_TIER1_BOOST: 0.95,
   DRIFT_TIER2_BOOST: 1.65,
   DRIFT_HOP_DURATION: 0.22,
-  JUMP_GRAVITY: 52,
+  JUMP_GRAVITY: 58,
 } as const;
 
 export type DriftTier = 0 | 1 | 2;
@@ -103,6 +106,9 @@ export function createInitialDriveState(startT: number = DRIVE_CONSTANTS.START_T
     airborne: false,
     jumpLaunchCounter: 0,
     jumpLandCounter: 0,
+    steerInput: 0,
+    driftBlend: 0,
+    latImpulse: 0,
   };
 }
 
@@ -153,6 +159,9 @@ export function stepDrivePhysics(
   let airborne = state.airborne ?? false;
   let jumpLaunchCounter = state.jumpLaunchCounter ?? 0;
   let jumpLandCounter = state.jumpLandCounter ?? 0;
+  let steerInput = state.steerInput ?? 0;
+  let driftBlend = state.driftBlend ?? (driftDir !== 0 ? 1 : 0);
+  let latImpulse = state.latImpulse ?? 0;
 
   // Timers
   if (boostTimer > 0) {
@@ -259,33 +268,43 @@ export function stepDrivePhysics(
   driftSlip += (targetSlip - driftSlip) * (1 - Math.exp(-slipResponse * dt));
   if (Math.abs(driftSlip) < 0.001 && driftDir === 0) driftSlip = 0;
 
-  // Smooth visual wheel steer angle (counter-steered feel on drift look handled by chassis slip)
-  const targetSteerAngle = steer * DRIVE_CONSTANTS.MAX_STEER_ANGLE;
-  steerAngle += (targetSteerAngle - steerAngle) * Math.min(1, dt * 11);
+  // Smooth rack-and-pinion steering input filter so binary keys ramp progressively like a real wheel
+  const steeringOutward = Math.abs(steer) > Math.abs(steerInput) && Math.sign(steer) === Math.sign(steerInput || steer);
+  const steerResponse = Math.abs(steer) < 0.02 ? 12.5 : steeringOutward ? 9.5 : 11.5;
+  steerInput += (steer - steerInput) * (1 - Math.exp(-steerResponse * dt));
+  if (Math.abs(steerInput) < 0.001 && Math.abs(steer) < 0.001) steerInput = 0;
 
-  // Speed-sensitive steering (planted & composed at 220-317 km/h, sharper in tight bends & drifts)
+  // Smooth drift characteristic blend so entering/exiting drift never snaps turn rate
+  const targetDriftBlend = driftDir !== 0 ? 1 : 0;
+  driftBlend += (targetDriftBlend - driftBlend) * (1 - Math.exp(-(driftDir !== 0 ? 9.0 : 10.5) * dt));
+  if (driftBlend < 0.002 && driftDir === 0) driftBlend = 0;
+
+  // Smooth visual wheel steer angle directly linked to the smoothed steering rack
+  const targetSteerAngle = steerInput * DRIVE_CONSTANTS.MAX_STEER_ANGLE;
+  steerAngle += (targetSteerAngle - steerAngle) * (1 - Math.exp(-16 * dt));
+
+  // Speed-sensitive steering (planted & composed at 280-382 km/h, sharper in tight bends & drifts)
   // Stays 100% manual — no auto-alignment when hands are off the wheel.
   const speedSign = speed >= -0.1 ? 1 : -1;
   const speedSteerFactor = Math.min(1, Math.abs(speed) / 14);
   const highSpeedRatio = Math.max(
     0,
-    Math.min(1, (Math.abs(speed) - 18) / (DRIVE_CONSTANTS.SUPER_BOOST_MAX_SPEED - 18))
+    Math.min(1, (Math.abs(speed) - 22) / (DRIVE_CONSTANTS.SUPER_BOOST_MAX_SPEED - 22))
   );
-  // Subtle exponential curve gives clean micro-corrections on straights while full lock still bites
-  const curvedSteer = Math.sign(steer) * Math.pow(Math.abs(steer), 1.18);
-  let turnInput = curvedSteer;
-  let speedAuthority = 1 - highSpeedRatio * 0.36; // 1.0 low speed -> 0.64 at 317 km/h
-  if (driftDir !== 0) {
-    // Lower fixed bias + responsive steer lets you carve tight or feather wide near open sky edges
-    turnInput = driftDir * 0.34 + curvedSteer * 1.06;
-    // Drifting keeps higher cornering authority at top speed — rewarding skilled slides in fast bends
-    speedAuthority = 1 - highSpeedRatio * 0.14;
-  }
+  // Progressive curve gives silky micro-corrections on straights while full lock still bites
+  const curvedSteer = Math.sign(steerInput) * Math.pow(Math.abs(steerInput), 1.24);
+  const normalTurnInput = curvedSteer;
+  const driftTurnInput = (driftDir !== 0 ? driftDir : Math.sign(driftSlip || 0)) * 0.34 + curvedSteer * 1.06;
+  const turnInput = normalTurnInput * (1 - driftBlend) + driftTurnInput * driftBlend;
+  const normalAuthority = 1 - highSpeedRatio * 0.38; // 1.0 low speed -> 0.62 at 382 km/h
+  const driftAuthority = 1 - highSpeedRatio * 0.16;
+  const speedAuthority = normalAuthority * (1 - driftBlend) + driftAuthority * driftBlend;
+  const turnScale = 1.28 * (1 - driftBlend) + 1.52 * driftBlend;
 
   // Lateral control reduced slightly in mid-air so jumps feel weighty & thrilling
   const steerAirScale = airborne ? 0.35 : 1.0;
   const turnRate =
-    (driftDir !== 0 ? 1.54 : 1.32) * turnInput * speedSteerFactor * speedAuthority * speedSign * steerAirScale;
+    turnScale * turnInput * speedSteerFactor * speedAuthority * speedSign * steerAirScale;
   headingOffset += turnRate * dt;
 
   // 100% manual steering: no auto-alignment toward the track tangent.
@@ -304,7 +323,15 @@ export function stepDrivePhysics(
 
   // Smooth outward slide momentum coupled to chassis slip angle (no binary snap)
   if (!airborne && Math.abs(driftSlip) > 0.001) {
-    dl -= driftSlip * Math.abs(speed) * 0.31 * dt;
+    dl -= driftSlip * Math.abs(speed) * 0.30 * dt;
+  }
+
+  // Smoothly decaying lateral knock/bump impulse instead of instant teleport
+  if (Math.abs(latImpulse) > 0.01) {
+    dl += latImpulse * dt;
+    latImpulse *= Math.exp(-7.5 * dt);
+  } else {
+    latImpulse = 0;
   }
 
   lateral += dl;
@@ -323,7 +350,7 @@ export function stepDrivePhysics(
   if (!airborne && crossingGapStart) {
     airborne = true;
     airHeight = TRACK_GAP_JUMP.rampHeightMeters;
-    airVelY = Math.max(5.0, Math.min(15.2, speed * 0.16 + 1.6));
+    airVelY = Math.max(5.5, Math.min(16.0, speed * 0.145 + 1.5));
     driftDir = 0;
     driftCharge = 0;
     driftHopTimer = 0;
@@ -447,5 +474,8 @@ export function stepDrivePhysics(
     airborne,
     jumpLaunchCounter,
     jumpLandCounter,
+    steerInput,
+    driftBlend,
+    latImpulse,
   };
 }

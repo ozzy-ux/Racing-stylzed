@@ -595,7 +595,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       driveState = {
         ...driveState,
         speed: driveState.speed * 0.46,
-        lateral: Math.max(-13.5, Math.min(13.5, driveState.lateral + kick)),
+        latImpulse: (driveState.latImpulse ?? 0) + kick * 5.2,
         wallHitTimer: 0.55,
       };
       triggerFlash('damage', 0.62);
@@ -641,8 +641,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       ai.speed *= 0.56;
       ai.wallHitTimer = 0.36;
       const kick = pushLat !== 0 ? pushLat : (Math.random() > 0.5 ? 1 : -1) * 2.4;
-      const aiMaxLat = Math.max(2.5, af.width * 0.5 - 1.9);
-      ai.lateral = Math.max(-aiMaxLat, Math.min(aiMaxLat, ai.lateral + kick));
+      ai.latVel = (ai.latVel ?? 0) + kick * 4.5;
       ent.spinDir = kick >= 0 ? 1 : -1;
       if (ai.hp <= 0) {
         ai.hp = MAX_RACER_HP;
@@ -1250,10 +1249,10 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
         } else {
           driveState = stepDrivePhysics(driveState, driveInput, dt, totalLen);
           // Apply brief EMP/hit stun speed cap cleanly without altering core physics tests
-          if (playerStunTimer > 0 && driveState.speed > 31) {
+          if (playerStunTimer > 0 && driveState.speed > 39) {
             driveState = {
               ...driveState,
-              speed: driveState.speed + (28 - driveState.speed) * Math.min(1, dt * 6),
+              speed: driveState.speed + (35 - driveState.speed) * Math.min(1, dt * 6),
             };
           }
           const curBounds = getLateralBounds(sampleTrackAt(driveState.t).width);
@@ -1396,26 +1395,29 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
           }
         }
 
-        // Tactile elastic kart-to-kart bumping (player vs AIs, AI vs AI)
+        // Tactile elastic kart-to-kart bumping (player vs AIs, AI vs AI) with smooth velocity damping
         if (bumpCooldown > 0) bumpCooldown = Math.max(0, bumpCooldown - dt);
         for (let i = 0; i < aiEntities.length; i++) {
           const ai = aiEntities[i].state;
           const ds = wrappedDeltaT(driveState.t, ai.t) * totalLen;
           const dl = ai.lateral - driveState.lateral;
           const dist = Math.hypot(ds, dl);
-          if (fallTimer === 0 && dist < 2.9 && dist > 0.01) {
-            const overlap = (2.9 - dist) * 0.55;
-            const nLat = dl / dist;
-            const speedScrub = Math.abs(driveState.speed) > 15 ? 0.992 : 1;
+          if (fallTimer === 0 && dist < 3.0 && dist > 0.01) {
+            const overlap = 3.0 - dist;
+            const nLat = Math.abs(dl) > 0.05 ? dl / dist : ai.id < 'player' ? -1 : 1;
+            const push = Math.min(0.42, overlap * 0.28);
+            const speedScrub = Math.abs(driveState.speed) > 15 ? 0.994 : 1;
             driveState = {
               ...driveState,
-              lateral: Math.max(-13.5, Math.min(13.5, driveState.lateral - nLat * overlap)),
+              lateral: Math.max(-13.5, Math.min(13.5, driveState.lateral - nLat * push)),
+              latImpulse: (driveState.latImpulse ?? 0) - nLat * Math.min(6.0, overlap * 3.8),
               speed: driveState.speed * speedScrub,
               wallHitTimer: Math.max(driveState.wallHitTimer, 0.09),
             };
-            const bumpAiMax = Math.max(2.5, sampleTrackAt(ai.t).width * 0.5 - 1.9);
-            ai.lateral = Math.max(-bumpAiMax, Math.min(bumpAiMax, ai.lateral + nLat * overlap * 1.15));
-            ai.speed = ai.speed * 0.992;
+            const bumpAiMax = Math.max(2.5, sampleTrackAt(ai.t).width * 0.5 - 2.0);
+            ai.lateral = Math.max(-bumpAiMax, Math.min(bumpAiMax, ai.lateral + nLat * push * 1.1));
+            ai.latVel = Math.max(-9, Math.min(9, (ai.latVel ?? 0) + nLat * Math.min(6.0, overlap * 4.2)));
+            ai.speed = ai.speed * 0.994;
 
             if (bumpCooldown <= 0 && Math.abs(driveState.speed) > 12) {
               bumpCooldown = 0.22;
@@ -1439,15 +1441,18 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
             const ds2 = wrappedDeltaT(ai.t, b.t) * totalLen;
             const dl2 = b.lateral - ai.lateral;
             const d2 = Math.hypot(ds2, dl2);
-            if (d2 < 2.95 && d2 > 0.01) {
-              const ov2 = (2.95 - d2) * 0.5;
-              const nLat2 = dl2 / d2;
-              const aMax = Math.max(2.5, sampleTrackAt(ai.t).width * 0.5 - 1.9);
-              const bMax = Math.max(2.5, sampleTrackAt(b.t).width * 0.5 - 1.9);
+            if (d2 < 3.2 && d2 > 0.01) {
+              const overlap2 = 3.2 - d2;
+              const nLat2 = Math.abs(dl2) > 0.05 ? dl2 / d2 : ai.id < b.id ? -1 : 1;
+              const ov2 = Math.min(0.28, overlap2 * 0.22);
+              const aMax = Math.max(2.5, sampleTrackAt(ai.t).width * 0.5 - 2.0);
+              const bMax = Math.max(2.5, sampleTrackAt(b.t).width * 0.5 - 2.0);
               ai.lateral = Math.max(-aMax, Math.min(aMax, ai.lateral - nLat2 * ov2));
               b.lateral = Math.max(-bMax, Math.min(bMax, b.lateral + nLat2 * ov2));
-              ai.speed *= 0.996;
-              b.speed *= 0.996;
+              ai.latVel = Math.max(-8.5, Math.min(8.5, (ai.latVel ?? 0) - nLat2 * overlap2 * 3.0));
+              b.latVel = Math.max(-8.5, Math.min(8.5, (b.latVel ?? 0) + nLat2 * overlap2 * 3.0));
+              ai.speed *= 0.997;
+              b.speed *= 0.997;
             }
           }
         }
@@ -1680,7 +1685,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
         const ent = aiEntities[i];
         const ai = ent.state;
         const af = sampleTrackAt(ai.t);
-        const aiSlip = ai.driftDir !== 0 ? ai.driftDir * 0.2 : 0;
+        const aiSlip = ai.driftSlip ?? 0;
         const aiSpinProgress = ent.spinTimer > 0 ? 1 - ent.spinTimer / Math.max(0.01, ent.spinDuration) : -1;
         const aiHit = aiSpinProgress >= 0 ? computeHitPose(aiSpinProgress, ent.rebootSpin, ent.spinDir) : null;
         const aiYaw = ai.headingOffset + aiSlip;
@@ -1721,8 +1726,9 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
         ent.rig.update({
           wheelSpin: ai.wheelSpin,
           steerAngle: ai.steerAngle,
-          speedRatio: ai.speed / 62,
+          speedRatio: ai.speed / DRIVE_CONSTANTS.MAX_SPEED,
           drifting: ai.driftDir !== 0,
+          driftSlip: aiSlip,
           boosting: ai.boostTimer > 0,
           braking: false,
           wallHit: ai.wallHitTimer > 0,
@@ -2052,7 +2058,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
 
       audio.update({
         active: mode === 'drive' && !isFallingNow,
-        speedRatio: countdownHold ? rawThrottle * 0.42 : driveState.speed / 62,
+        speedRatio: countdownHold ? rawThrottle * 0.42 : driveState.speed / DRIVE_CONSTANTS.MAX_SPEED,
         drifting: isDriftingNow && !isFallingNow,
         driftCharge: driveState.driftCharge,
         boosting: isBoostingNow && !isFallingNow,
@@ -2062,7 +2068,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
       kartRig.update({
         wheelSpin: driveState.wheelSpin,
         steerAngle: driveState.steerAngle,
-        speedRatio: isFallingNow ? 0 : driveState.speed / 62,
+        speedRatio: isFallingNow ? 0 : driveState.speed / DRIVE_CONSTANTS.MAX_SPEED,
         drifting: isDriftingNow && !isFallingNow,
         driftCharge: driveState.driftCharge,
         driftSlip: visualSlip,
@@ -2189,7 +2195,7 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
 
           // Speed-reactive FOV kick + impact shockwave recoil
           const baseFov = 54;
-          const speedBonus = Math.min(8, Math.max(0, driveState.speed / 62) * 8);
+          const speedBonus = Math.min(9.5, Math.max(0, driveState.speed / DRIVE_CONSTANTS.MAX_SPEED) * 9.5);
           const boostBonus = driveState.boostTimer > 0 ? 6.5 : 0;
           const airFovBonus = driveState.airborne ? 5.5 : 0;
           const targetFov = baseFov + speedBonus + boostBonus + airFovBonus + camPunchDip * 3.5 + hitFovKick;
