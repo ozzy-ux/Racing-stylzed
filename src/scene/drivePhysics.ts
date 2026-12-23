@@ -52,14 +52,14 @@ export const DRIVE_CONSTANTS = {
   FINISH_T: 0.04, // aligned with Start/Finish Citadel Gate & checkered line decal
   MAX_LATERAL: TRACK_WIDTH * 0.5 - 1.75, // nominal reference (~9.25 m); actual limit uses local frame.width
   FALL_OFF_LATERAL: TRACK_WIDTH * 0.5 + 0.85, // nominal reference (~11.85 m); actual limit uses local frame.width
-  MAX_SPEED: 78, // ~281 km/h exciting arcade cruise
-  BOOST_MAX_SPEED: 98, // ~353 km/h mini-turbo / boost pad
-  SUPER_BOOST_MAX_SPEED: 106, // ~382 km/h super-turbo (Tier 2 drift release)
-  MAX_REVERSE_SPEED: -20,
-  ACCEL: 44,
-  BRAKE_DECEL: 64,
-  REVERSE_ACCEL: 24,
-  COAST_DRAG: 14,
+  MAX_SPEED: 70, // ~252 km/h balanced arcade cruise
+  BOOST_MAX_SPEED: 90, // ~324 km/h mini-turbo / boost pad
+  SUPER_BOOST_MAX_SPEED: 97, // ~349 km/h super-turbo (Tier 2 drift release)
+  MAX_REVERSE_SPEED: -19,
+  ACCEL: 39,
+  BRAKE_DECEL: 58,
+  REVERSE_ACCEL: 23,
+  COAST_DRAG: 13,
   MAX_STEER_ANGLE: 0.46,
   HEADING_LIMIT: 0.92, // keeps kart pointing down track without awkward backwards spins
   WHEEL_RADIUS: 0.3625, // KART_SCALE (0.145) * tire radius (2.5)
@@ -68,7 +68,7 @@ export const DRIVE_CONSTANTS = {
   DRIFT_TIER1_BOOST: 0.95,
   DRIFT_TIER2_BOOST: 1.65,
   DRIFT_HOP_DURATION: 0.22,
-  JUMP_GRAVITY: 58,
+  JUMP_GRAVITY: 55,
 } as const;
 
 export type DriftTier = 0 | 1 | 2;
@@ -283,20 +283,20 @@ export function stepDrivePhysics(
   const targetSteerAngle = steerInput * DRIVE_CONSTANTS.MAX_STEER_ANGLE;
   steerAngle += (targetSteerAngle - steerAngle) * (1 - Math.exp(-16 * dt));
 
-  // Speed-sensitive steering (planted & composed at 280-382 km/h, sharper in tight bends & drifts)
+  // Speed-sensitive steering (planted & composed at 250-349 km/h, sharper in tight bends & drifts)
   // Stays 100% manual — no auto-alignment when hands are off the wheel.
   const speedSign = speed >= -0.1 ? 1 : -1;
   const speedSteerFactor = Math.min(1, Math.abs(speed) / 14);
   const highSpeedRatio = Math.max(
     0,
-    Math.min(1, (Math.abs(speed) - 22) / (DRIVE_CONSTANTS.SUPER_BOOST_MAX_SPEED - 22))
+    Math.min(1, (Math.abs(speed) - 20) / (DRIVE_CONSTANTS.SUPER_BOOST_MAX_SPEED - 20))
   );
   // Progressive curve gives silky micro-corrections on straights while full lock still bites
   const curvedSteer = Math.sign(steerInput) * Math.pow(Math.abs(steerInput), 1.24);
   const normalTurnInput = curvedSteer;
   const driftTurnInput = (driftDir !== 0 ? driftDir : Math.sign(driftSlip || 0)) * 0.34 + curvedSteer * 1.06;
   const turnInput = normalTurnInput * (1 - driftBlend) + driftTurnInput * driftBlend;
-  const normalAuthority = 1 - highSpeedRatio * 0.38; // 1.0 low speed -> 0.62 at 382 km/h
+  const normalAuthority = 1 - highSpeedRatio * 0.37; // 1.0 low speed -> 0.63 at 349 km/h
   const driftAuthority = 1 - highSpeedRatio * 0.16;
   const speedAuthority = normalAuthority * (1 - driftBlend) + driftAuthority * driftBlend;
   const turnScale = 1.28 * (1 - driftBlend) + 1.52 * driftBlend;

@@ -185,8 +185,8 @@ export function DriveHud({
   const tier2Pct = Math.round(DRIVE_CONSTANTS.DRIFT_TIER2_CHARGE * 100);
   const speedStreakOpacity = telemetry.boosting
     ? 0.55
-    : telemetry.speedKmh > 225
-    ? Math.min(0.34, ((telemetry.speedKmh - 225) / 85) * 0.34)
+    : telemetry.speedKmh > 200
+    ? Math.min(0.33, ((telemetry.speedKmh - 200) / 75) * 0.33)
     : 0;
 
   const flashGradient =

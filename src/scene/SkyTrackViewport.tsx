@@ -1249,10 +1249,10 @@ export const SkyTrackViewport = memo(function SkyTrackViewport({
         } else {
           driveState = stepDrivePhysics(driveState, driveInput, dt, totalLen);
           // Apply brief EMP/hit stun speed cap cleanly without altering core physics tests
-          if (playerStunTimer > 0 && driveState.speed > 39) {
+          if (playerStunTimer > 0 && driveState.speed > 35) {
             driveState = {
               ...driveState,
-              speed: driveState.speed + (35 - driveState.speed) * Math.min(1, dt * 6),
+              speed: driveState.speed + (32 - driveState.speed) * Math.min(1, dt * 6),
             };
           }
           const curBounds = getLateralBounds(sampleTrackAt(driveState.t).width);
